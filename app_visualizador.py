@@ -31,11 +31,14 @@ ALTO_TEXTO_METRICA = 150                        # alto (px) de "Métrica disponi
 #   "valores": rango o celdas con los valores (misma cantidad que los títulos)
 #   "sufijo":  texto que se añade al valor (por ejemplo "%")
 #   "formato": "fraccion" si el Excel guarda el porcentaje como fracción (0.708 -> 70.8%)
+#   "descripciones": textos complementarios que se muestran bajo el título de cada tarjeta (en orden)
 #   Modo POR FILAS (en lugar de "titulos"/"valores"): "fila_titulos" y "fila_valores" toman todas las
 #   columnas con título, salvo las de "excluir" (títulos exactos) o "excluir_empieza" (títulos que empiezan así).
 DATOS_INTERES = {
     "C1.1 % de asistencia por mes":   {"titulos": "C2:H2", "valores": "C3:H3", "sufijo": "%"},
-    "C 1.2 Porcentaje de Aciertos":   {"titulos": "S3:T3", "valores": "S4:T4"},
+    "C 1.2 Porcentaje de Aciertos":   {"titulos": "S3:T3", "valores": "S4:T4",
+                                       "descripciones": ["Resultados (sección x asignatura x mes) con ≥ 80 % de aciertos",
+                                                         "Total de resultados (sección x asignatura x mes) con dato"]},
     "C 2.1 % de Efectividad ":        {"titulos": "U3:V3", "valores": "U4:V4"},   # el nombre termina en espacio
     "C 2.2 Refuerzo Académico ":      {"titulos": "U5:V5", "valores": "U6:V6"},   # el nombre termina en espacio
     "C 2.3 Remediación":              {"titulos": "U3:V3", "valores": "U4:V4"},
@@ -271,7 +274,7 @@ def celdas_de_rango(rango):
     return celdas
 
 def leer_datos_interes(hoja):
-    """Lista de (título, valor en texto, dirección de la celda) según DATOS_INTERES."""
+    """Lista de (título, valor en texto, dirección de la celda, descripción) según DATOS_INTERES."""
     conf = DATOS_INTERES.get(hoja["nombre"])
     if not conf:
         return []
@@ -303,7 +306,9 @@ def leer_datos_interes(hoja):
             texto = formatear(v)
             if texto and es_numero(v):
                 texto += conf.get("sufijo", "")
-        datos.append((titulo, texto or "—", f"{get_column_letter(cv)}{fv}"))
+        descripciones = conf.get("descripciones", [])
+        descripcion = descripciones[k] if k < len(descripciones) else ""
+        datos.append((titulo, texto or "—", f"{get_column_letter(cv)}{fv}", descripcion))
     return datos
 
 # A.6 Carga completa del libro (desde bytes) ------------------------------
@@ -383,6 +388,7 @@ def aplicar_estilos():
       .tarjeta .v {{ color:{c['primario']}; font-weight:700; font-size:1.5rem; line-height:1.3; }}
       .tarjeta .v.largo {{ font-size:0.95rem; }}
       .tarjeta .c {{ color:{c['texto_suave']}; font-size:0.65rem; }}
+      .tarjeta .d {{ color:{c['texto_suave']}; font-size:0.75rem; font-style:italic; margin-top:2px; }}
       .pendiente {{ color:{c['texto_suave']}; font-style:italic; font-size:0.88rem; margin-bottom:12px; }}
       .caja-texto {{ margin-bottom:8px; }}
 
@@ -501,8 +507,9 @@ def mostrar_datos_interes(hoja):
         return
     tarjetas = "".join(
         f"<div class='tarjeta'><div class='t'>{esc(t)}</div>"
-        f"<div class='v{' largo' if len(v) > 14 else ''}'>{esc(v)}</div><div class='c'>celda {esc(c)}</div></div>"
-        for t, v, c in datos)
+        + (f"<div class='d'>{esc(d)}</div>" if d else "")
+        + f"<div class='v{' largo' if len(v) > 14 else ''}'>{esc(v)}</div><div class='c'>celda {esc(c)}</div></div>"
+        for t, v, c, d in datos)
     st.markdown(f"<div class='tarjetas'>{tarjetas}</div>", unsafe_allow_html=True)
 
 # B.4 Tabla de datos ----------------------------------------------------------
