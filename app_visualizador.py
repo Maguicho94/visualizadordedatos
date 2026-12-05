@@ -4,6 +4,7 @@
 # y muestra cada hoja en una página web.
 #
 # Para abrirla:   streamlit run app_visualizador.py
+# La página se adapta a computadora, tableta y celular (estilos en B.1).
 # =====================================================================
 
 # =====================================================================
@@ -363,15 +364,15 @@ def aplicar_estilos():
       .cabecera {{ background:{c['primario']}; color:white; padding:12px 18px; border-radius:8px;
                    font-size:1.35rem; font-weight:700; margin-bottom:6px; }}
       .centro {{ color:{c['primario']}; font-weight:700; font-size:1.05rem; margin:4px 0 10px; }}
-      .ind-titulo {{ color:{c['primario']}; font-size:1.25rem; font-weight:700; margin:0; }}
-      .ind-info {{ color:{c['texto_suave']}; font-size:0.88rem; margin:2px 0 8px; }}
+      .ind-titulo {{ color:{c['primario']}; font-size:1.25rem !important; font-weight:700; margin:0; }}
+      .ind-info {{ color:{c['texto_suave']}; font-size:0.88rem !important; margin:2px 0 8px; }}
       .caja-titulo {{ background:{c['primario_claro']}; color:{c['primario']}; font-weight:700;
                       font-size:0.85rem; padding:4px 8px; border-radius:6px 6px 0 0; }}
       .caja-texto {{ border:1px solid {c['primario_claro']}; border-top:none; border-radius:0 0 6px 6px;
                      padding:6px 8px; font-size:0.85rem; color:{c['texto']}; background:white;
                      overflow-y:auto; white-space:pre-wrap; }}
-      .rubrica {{ display:flex; gap:6px; margin:10px 0; }}
-      .nivel {{ flex:1; padding:6px 8px; border-radius:6px; font-size:0.78rem; color:{c['texto']};
+      .rubrica {{ display:flex; flex-wrap:wrap; gap:6px; margin:10px 0; }}
+      .nivel {{ flex:1 1 180px; padding:6px 8px; border-radius:6px; font-size:0.78rem; color:{c['texto']};
                 white-space:pre-wrap; }}
       .nivel b {{ display:block; margin-bottom:2px; }}
       .interes-titulo {{ color:{c['primario']}; font-size:1.1rem; font-weight:700; margin:8px 0 4px; }}
@@ -383,6 +384,30 @@ def aplicar_estilos():
       .tarjeta .v.largo {{ font-size:0.95rem; }}
       .tarjeta .c {{ color:{c['texto_suave']}; font-size:0.65rem; }}
       .pendiente {{ color:{c['texto_suave']}; font-style:italic; font-size:0.88rem; margin-bottom:12px; }}
+      .caja-texto {{ margin-bottom:8px; }}
+
+      /* Selector de hoja para celular: oculto en pantallas grandes (allí está la lista lateral) */
+      .st-key-nav_movil {{ display:none; }}
+
+      /* ---------- Tabletas y celulares ---------- */
+      @media (max-width: 768px) {{
+        .st-key-nav_movil {{ display:block; }}
+        .block-container {{ padding:3.4rem 0.8rem 1.5rem; }}
+        .cabecera {{ font-size:1.05rem; padding:10px 12px; }}
+        .centro {{ font-size:0.92rem; }}
+        .ind-titulo {{ font-size:1.05rem !important; }}
+        .ind-info {{ font-size:0.8rem !important; }}
+        .caja-texto {{ height:auto !important; max-height:200px; }}
+        .nivel {{ flex:1 1 calc(50% - 6px); font-size:0.75rem; }}
+        .tarjeta {{ flex:1 1 calc(50% - 6px); padding:6px; }}
+        .tarjeta .v {{ font-size:1.2rem; }}
+        .interes-titulo {{ font-size:1rem; }}
+      }}
+      /* ---------- Celulares angostos ---------- */
+      @media (max-width: 420px) {{
+        .nivel {{ flex-basis:100%; }}
+        .tarjeta .t {{ font-size:0.72rem; }}
+      }}
     </style>""", unsafe_allow_html=True)
 
 def esc(texto):
@@ -413,11 +438,23 @@ def elegir_archivo():
         st.sidebar.error(str(e))
     return None
 
+def _sincronizar(origen, destino):
+    st.session_state[destino] = st.session_state[origen]
+
 def elegir_hoja(libro):
-    st.sidebar.header("Hojas del archivo")
+    """Lista de hojas en la barra lateral y, en celulares, un selector arriba de la ficha.
+    Ambos controles están sincronizados."""
     nombres = list(libro["hojas"])
-    return st.sidebar.radio("Hoja", nombres, label_visibility="collapsed",
-                            format_func=lambda n: f"{n}  ({len(libro['hojas'][n]['filas'])})")
+    if st.session_state.get("hoja_lateral") not in nombres:
+        st.session_state["hoja_lateral"] = st.session_state["hoja_movil"] = nombres[0]
+    etiqueta = lambda n: f"{n}  ({len(libro['hojas'][n]['filas'])})"
+    st.sidebar.header("Hojas del archivo")
+    st.sidebar.radio("Hoja", nombres, key="hoja_lateral", label_visibility="collapsed", format_func=etiqueta,
+                     on_change=_sincronizar, args=("hoja_lateral", "hoja_movil"))
+    with st.container(key="nav_movil"):
+        st.selectbox("Hoja", nombres, key="hoja_movil", format_func=etiqueta,
+                     on_change=_sincronizar, args=("hoja_movil", "hoja_lateral"))
+    return st.session_state["hoja_lateral"]
 
 # B.3 Ficha del indicador ----------------------------------------------------
 def mostrar_ficha(libro, hoja):
@@ -499,21 +536,23 @@ def mostrar_tabla(hoja):
                  height=min(560, 38 + 35 * max(len(df), 1)),
                  column_config={"Fila": st.column_config.NumberColumn("Fila", width="small", format="%d")})
     st.caption(f"Filas mostradas: {len(df)} de {total}  ·  Columnas: {len(df.columns) - 1}  ·  "
-               f"Haga clic en un encabezado para ordenar.")
+               f"Toque un encabezado para ordenar; deslice la tabla hacia los lados para ver más columnas.")
 
 
 # =====================================================================
 # PARTE C · EJECUCIÓN
 # =====================================================================
 def main():
-    st.set_page_config(page_title="Visualizador – Diagnóstico de directores", page_icon="📊", layout="wide")
+    st.set_page_config(page_title="Visualizador – Diagnóstico de directores", page_icon="📊", layout="wide",
+                       initial_sidebar_state="auto")      # en celular la barra lateral empieza cerrada
     aplicar_estilos()
     st.markdown("<div class='cabecera'>Diagnóstico de directores · Visualizador de datos</div>",
                 unsafe_allow_html=True)
     libro = elegir_archivo()
     if not libro:
         st.info("Elija el origen del Excel en la barra lateral: pegue el link de Google Drive, "
-                "suba el archivo o use el archivo de ejemplo.")
+                "suba el archivo o use el archivo de ejemplo.\n\n"
+                "En celular, abra la barra lateral con el botón **»** de la esquina superior izquierda.")
         return
     if libro["centro"]:
         st.markdown(f"<div class='centro'>{esc(libro['centro'])}</div>", unsafe_allow_html=True)
