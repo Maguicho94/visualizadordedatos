@@ -32,6 +32,8 @@ ALTO_TEXTO_METRICA = 150                        # alto (px) de "Métrica disponi
 #   "sufijo":  texto que se añade al valor (por ejemplo "%")
 #   "formato": "fraccion" si el Excel guarda el porcentaje como fracción (0.708 -> 70.8%)
 #   "descripciones": textos complementarios que se muestran bajo el título de cada tarjeta (en orden)
+#   Modo TARJETAS: "tarjetas": [{"titulo": "texto", "celda": "D4" o None, "descripcion": "...", "formato": "fraccion"}]
+#              títulos escritos a mano; con "celda": None la tarjeta queda «por completar».
 #   Modo POR FILAS (en lugar de "titulos"/"valores"): "fila_titulos" y "fila_valores" toman todas las
 #   columnas con título, salvo las de "excluir" (títulos exactos) o "excluir_empieza" (títulos que empiezan así).
 DATOS_INTERES = {
@@ -42,15 +44,21 @@ DATOS_INTERES = {
     "C 2.1 % de Efectividad ":        {"titulos": "U3:V3", "valores": "U4:V4",   # el nombre termina en espacio
                                        "descripciones": ["Resultados (sección x asignatura x mes) con ≥ 80% de efectividad",
                                                          "Total de resultados (sección x asignatura x mes) con dato"]},
-    "C 2.2 Refuerzo Académico ":      {"titulos": "U5:V5", "valores": "U6:V6"},   # el nombre termina en espacio
-    "C 2.3 Remediación":              {"titulos": "U3:V3", "valores": "U4:V4"},
+    "C 2.2 Refuerzo Académico ":      {"titulos": "U5:V5", "valores": "U6:V6",   # el nombre termina en espacio
+                                       "descripciones": ["Resultados (sección x asignatura x mes) con ≥80 % de consumo de Refuerzo",
+                                                         "Total de resultados (sección x asignatura x mes) con dato."]},
+    "C 2.3 Remediación":              {"titulos": "U3:V3", "valores": "U4:V4",
+                                       "descripciones": ["Resultados (sección x asignatura x mes) con ≥ 80 % de consumo de Remediación",
+                                                         "Total de resultados (sección x asignatura x mes) con dato."]},
     "C 2.4 Participación Tutoría Vir": {"titulos": "V5:AA5", "valores": "V6:AA6", "formato": "fraccion"},
-    "C 2.5 Teach Final":              {"titulos": "F4,I4", "valores": "F5,I5"},
+    "C 2.5 Teach Final":              {"titulos": "K4,F4", "valores": "K5,F5"},
     "3.1 P7 mayor 45puntos":          {"titulos": "F2:G2", "valores": "F3:G3", "formato": "fraccion"},
     "3.3 Asistencia Progreso":        {"titulos": "S2:T2", "valores": "S3:T3", "formato": "fraccion"},
     "3.5 Mejora Prueba Progreso":     {"titulos": "E1:F1", "valores": "E2:F2", "formato": "fraccion"},
     "C 4.1 Matrícula LXP":            {"titulos": "C1", "valores": "C2"},
-    "C 4.3 Asignación académica LXP": {"titulos": ["C2,E2", "D3,F3"], "valores": "D4,F4", "sufijo": "%"},
+    "C 4.3 Asignación académica LXP": {"titulos": ["C2,E2", "D3,F3"], "valores": "D4,F4", "sufijo": "%",
+                                       "descripciones": ["% de secciones de Lenguaje con docente asignado",
+                                                         "% de secciones de Matemáticas con docente asignado"]},
     "5.2 Observación de aula":        {"fila_titulos": 4, "fila_valores": 5,
                                        "excluir": ["Código CE", "Centro escolar",
                                                    "Mes de la primera observación del Director",
@@ -59,7 +67,9 @@ DATOS_INTERES = {
     "5.3 Coaching":                   {"titulos": "C4:D4", "valores": "C5:D5"},
     "C 5.4 Horas pedagogicas agendam": {"titulos": "J1:L1", "valores": "J2:L2"},
     "5.5 Ejecución plan mejoramiento": {"titulos": "E4:F4", "valores": "E5:F5"},
-    "C 5.6 Seguimiento a la inasiste": {"titulos": "C3:D3", "valores": "C4:D4"},
+    "C 5.6 Seguimiento a la inasiste": {"tarjetas": [
+        {"titulo": "Estudiantes con inasistencia > 50 % con seguimiento documentado", "celda": None},   # dato del Director
+        {"titulo": "Total de estudiantes con inasistencia > 50 %", "celda": "D4"}]},
     "6.1 Conectividad":               {"titulos": "F1:G1", "valores": "F2:G2"},
     "C6.2 Equipos operativos":        {"titulos": "C6:F6", "valores": "C7:F7"},   # valores los llena el Director
     "C 6.3 Acceso a la plataforma":   {"titulos": "G1:H1", "valores": "G2:H2", "formato": "fraccion"},
@@ -283,6 +293,21 @@ def leer_datos_interes(hoja):
     grid, datos = hoja["grid"], []
     def valor(f, c):
         return grid[f - 1][c - 1] if f <= len(grid) and c <= len(grid[0]) else None
+    def texto_valor(v, formato, sufijo):
+        if es_numero(v) and formato == "fraccion":
+            return formatear(round(v * 100, 2)) + "%"
+        t = formatear(v)
+        return t + sufijo if t and es_numero(v) else t
+    if "tarjetas" in conf:                              # modo tarjetas: títulos escritos a mano
+        for tj in conf["tarjetas"]:
+            if tj.get("celda"):
+                (f, c), = celdas_de_rango(tj["celda"])
+                texto = texto_valor(valor(f, c), tj.get("formato"), tj.get("sufijo", ""))
+                celda = tj["celda"].upper()
+            else:
+                texto, celda = "", ""
+            datos.append((tj["titulo"], texto or "—", celda, tj.get("descripcion", "")))
+        return datos
     if "fila_titulos" in conf:                          # modo por filas, con exclusiones
         ft, fv = conf["fila_titulos"], conf["fila_valores"]
         excluir = {quitar_acentos(x).strip() for x in conf.get("excluir", [])}
@@ -301,13 +326,7 @@ def leer_datos_interes(hoja):
     for k, (fv, cv) in enumerate(celdas_v):
         partes = [formatear(valor(*t[k])) for t in titulos if k < len(t)]
         titulo = " › ".join(x for x in partes if x) or "—"
-        v = valor(fv, cv)
-        if es_numero(v) and conf.get("formato") == "fraccion":
-            texto = formatear(round(v * 100, 2)) + "%"
-        else:
-            texto = formatear(v)
-            if texto and es_numero(v):
-                texto += conf.get("sufijo", "")
+        texto = texto_valor(valor(fv, cv), conf.get("formato"), conf.get("sufijo", ""))
         descripciones = conf.get("descripciones", [])
         descripcion = descripciones[k] if k < len(descripciones) else ""
         datos.append((titulo, texto or "—", f"{get_column_letter(cv)}{fv}", descripcion))
@@ -510,7 +529,7 @@ def mostrar_datos_interes(hoja):
     tarjetas = "".join(
         f"<div class='tarjeta'><div class='t'>{esc(t)}</div>"
         + (f"<div class='d'>{esc(d)}</div>" if d else "")
-        + f"<div class='v{' largo' if len(v) > 14 else ''}'>{esc(v)}</div><div class='c'>celda {esc(c)}</div></div>"
+        + f"<div class='v{' largo' if len(v) > 14 else ''}'>{esc(v)}</div><div class='c'>{'celda ' + esc(c) if c else 'dato por completar'}</div></div>"
         for t, v, c, d in datos)
     st.markdown(f"<div class='tarjetas'>{tarjetas}</div>", unsafe_allow_html=True)
 
