@@ -17,9 +17,9 @@ import streamlit as st
 from openpyxl.utils import get_column_letter, range_boundaries
 
 CARPETA = os.path.dirname(os.path.abspath(__file__))
-ARCHIVO_EJEMPLO = os.path.join(CARPETA, "70063_CENTRO_ESCOLAR_CASERIO_COMUNIDAD_SAN_ANDRES.xlsx")
+ARCHIVO_EJEMPLO = os.path.join(CARPETA, "12345-CENTRO ESCOLAR CIPOTES- INDICADORES.xlsx")
 
-HOJA_DESCRIPCION = "Descripción Completa"       # hoja con la descripción de los indicadores
+HOJA_DESCRIPCION = "Descripción Completa"       # hoja de indicadores (si no existe, se busca sola; p. ej. «Descripción Rúbrica»)
 ETIQUETAS_IGNORAR = {"mes2", "subject", "valores"}  # restos de tablas dinámicas que no aportan
 FILAS_BUSQUEDA_ENCABEZADO = 10                  # filas iniciales donde se busca el encabezado
 ALTO_TEXTO_METRICA = 150                        # alto (px) de "Métrica disponible" y "Cálculo"
@@ -222,6 +222,44 @@ def leer_indicadores(hoja):
             indicadores[str(cod).strip()] = dict(zip(nombres, f["valores"]))
     return indicadores
 
+def buscar_hoja_descripcion(hojas):
+    """Hoja con la descripción de los indicadores: primero por nombre (HOJA_DESCRIPCION) y si no existe,
+    la primera hoja que tenga columnas «Código» y «Métrica» o «Subcategoría» (p. ej. «Descripción Rúbrica»)."""
+    if HOJA_DESCRIPCION in hojas:
+        return hojas[HOJA_DESCRIPCION]
+    candidatas = sorted(hojas.values(), key=lambda h: not quitar_acentos(h["nombre"]).startswith("descripcion"))
+    for h in candidatas:
+        nombres = [quitar_acentos(c["nombre"]).strip() for c in h["columnas"]]
+        if "codigo" in nombres and any("metrica" in n or "subcategoria" in n for n in nombres):
+            return h
+    return None
+
+COLUMNAS_CODIGO_CE = {"codigo ce", "code", "codigo del centro", "centro_escolar_codigo", "codigo_mined"}
+COLUMNAS_NOMBRE_CE = {"nombre ce", "school_name", "centro escolar", "nombre_ce", "nombre", "centro"}
+
+def nombre_centro(hojas, desc):
+    """Texto «Centro escolar: código — nombre». Se toma de la hoja de descripción si lo trae;
+    si no, del par código/nombre que más se repite en las hojas de datos."""
+    if desc:
+        for nota in desc["notas"]:
+            if quitar_acentos(nota).startswith("centro escolar"):
+                return nota
+    conteo = {}
+    for h in hojas.values():
+        nombres = [quitar_acentos(c["nombre"]).strip() for c in h["columnas"]]
+        i_cod = next((i for i, n in enumerate(nombres) if n in COLUMNAS_CODIGO_CE), None)
+        i_nom = next((i for i, n in enumerate(nombres) if n in COLUMNAS_NOMBRE_CE), None)
+        if i_cod is None or i_nom is None:
+            continue
+        for f in h["filas"][:1]:
+            cod, nom = formatear(f["valores"][i_cod]), " ".join(formatear(f["valores"][i_nom]).split())
+            if cod and nom:
+                conteo[(cod, nom)] = conteo.get((cod, nom), 0) + 1
+    if not conteo:
+        return ""
+    cod, nom = max(conteo, key=conteo.get)
+    return f"Centro escolar: {cod} — {nom}"
+
 # A.5 Datos de interés para autoevaluación ---------------------------------
 def celdas_de_rango(rango):
     """'C2:H2' o 'F4,I4' -> [(fila, columna), ...] recorriendo por filas."""
@@ -277,11 +315,9 @@ def cargar_libro(contenido, nombre_archivo):
         hoja = construir_hoja(ws.title, ws, wb_form[ws.title])
         if hoja:
             hojas[ws.title] = hoja
-    centro = ""
-    if HOJA_DESCRIPCION in hojas and hojas[HOJA_DESCRIPCION]["notas"]:
-        centro = hojas[HOJA_DESCRIPCION]["notas"][0]
-    return {"ruta": nombre_archivo, "hojas": hojas, "centro": centro,
-            "indicadores": leer_indicadores(hojas.get(HOJA_DESCRIPCION))}
+    desc = buscar_hoja_descripcion(hojas)
+    return {"ruta": nombre_archivo, "hojas": hojas, "centro": nombre_centro(hojas, desc),
+            "indicadores": leer_indicadores(desc)}
 
 # A.7 Descarga desde Google Drive -----------------------------------------
 def id_de_drive(link):
@@ -391,6 +427,8 @@ def mostrar_ficha(libro, hoja):
         st.markdown(f"<p class='ind-titulo'>{esc(hoja['nombre'])}</p>"
                     f"<p class='ind-info'>{esc(' · '.join(hoja['notas'][:2]) or 'Hoja de datos')}</p>",
                     unsafe_allow_html=True)
+        if hoja["nombre"] in DATOS_INTERES:
+            mostrar_datos_interes(hoja)
         return
     def campo(prueba):
         return formatear(next((v for k, v in ind.items() if prueba(quitar_acentos(k))), ""))
@@ -415,6 +453,9 @@ def mostrar_ficha(libro, hoja):
     if niveles:
         st.markdown(f"<div class='rubrica'>{niveles}</div>", unsafe_allow_html=True)
 
+    mostrar_datos_interes(hoja)
+
+def mostrar_datos_interes(hoja):
     st.markdown("<div class='interes-titulo'>Datos de interés para autoevaluación</div>", unsafe_allow_html=True)
     datos = leer_datos_interes(hoja)
     if not datos:
