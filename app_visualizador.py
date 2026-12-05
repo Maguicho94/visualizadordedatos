@@ -39,7 +39,9 @@ DATOS_INTERES = {
     "C 1.2 Porcentaje de Aciertos":   {"titulos": "S3:T3", "valores": "S4:T4",
                                        "descripciones": ["Resultados (sección x asignatura x mes) con ≥ 80 % de aciertos",
                                                          "Total de resultados (sección x asignatura x mes) con dato"]},
-    "C 2.1 % de Efectividad ":        {"titulos": "U3:V3", "valores": "U4:V4"},   # el nombre termina en espacio
+    "C 2.1 % de Efectividad ":        {"titulos": "U3:V3", "valores": "U4:V4",   # el nombre termina en espacio
+                                       "descripciones": ["Resultados (sección x asignatura x mes) con ≥ 80% de efectividad",
+                                                         "Total de resultados (sección x asignatura x mes) con dato"]},
     "C 2.2 Refuerzo Académico ":      {"titulos": "U5:V5", "valores": "U6:V6"},   # el nombre termina en espacio
     "C 2.3 Remediación":              {"titulos": "U3:V3", "valores": "U4:V4"},
     "C 2.4 Participación Tutoría Vir": {"titulos": "V5:AA5", "valores": "V6:AA6", "formato": "fraccion"},
