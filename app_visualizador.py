@@ -413,6 +413,25 @@ def aplicar_estilos():
       .pendiente {{ color:{c['texto_suave']}; font-style:italic; font-size:0.88rem; margin-bottom:12px; }}
       .caja-texto {{ margin-bottom:8px; }}
 
+      /* Tabla de datos (generada con pandas Styler) */
+      .tabla-contenedor {{ max-height:620px; overflow:auto; border:1px solid {c['primario_claro']};
+                           border-radius:8px; margin:4px 0 6px; background:white; }}
+      .tabla-excel {{ border-collapse:separate; border-spacing:0; width:max-content; min-width:100%; font-size:0.84rem;
+                      color:{c['texto']}; }}
+      .tabla-excel thead th {{ position:sticky; top:0; z-index:2; background:{c['primario']}; color:white;
+                               font-weight:600; text-align:left; padding:8px 10px; vertical-align:bottom;
+                               border-right:1px solid rgba(255,255,255,0.18); min-width:70px; max-width:220px;
+                               white-space:normal; overflow-wrap:break-word; }}
+      .tabla-excel tbody td {{ padding:6px 10px; border-bottom:1px solid #E6ECF3; vertical-align:top;
+                               white-space:normal; overflow-wrap:break-word; word-break:normal;
+                               min-width:50px; max-width:340px; }}
+      .tabla-excel tbody tr:nth-child(even) td {{ background:#F4F7FB; }}
+      .tabla-excel tbody tr:hover td {{ background:#FFF4CC; }}
+      .tabla-excel thead th:first-child, .tabla-excel tbody td:first-child {{ position:sticky; left:0; z-index:1;
+                               min-width:44px; }}
+      .tabla-excel tbody td:first-child {{ background:#EEF3F9 !important; }}
+      .tabla-excel thead th:first-child {{ z-index:3; }}
+
       /* Selector de hoja para celular: oculto en pantallas grandes (allí está la lista lateral) */
       .st-key-nav_movil {{ display:none; }}
 
@@ -429,6 +448,9 @@ def aplicar_estilos():
         .tarjeta {{ flex:1 1 calc(50% - 6px); padding:6px; }}
         .tarjeta .v {{ font-size:1.2rem; }}
         .interes-titulo {{ font-size:1rem; }}
+        .tabla-excel {{ font-size:0.76rem; }}
+        .tabla-excel thead th, .tabla-excel tbody td {{ padding:5px 7px; }}
+        .tabla-contenedor {{ max-height:480px; }}
       }}
       /* ---------- Celulares angostos ---------- */
       @media (max-width: 420px) {{
@@ -533,9 +555,12 @@ def mostrar_datos_interes(hoja):
         for t, v, c, d in datos)
     st.markdown(f"<div class='tarjetas'>{tarjetas}</div>", unsafe_allow_html=True)
 
-# B.4 Tabla de datos ----------------------------------------------------------
+# B.4 Tabla de datos (formato con pandas Styler) ------------------------------
+ERRORES_EXCEL = {"#DIV/0!", "#REF!", "#N/A", "#VALUE!", "#NAME?", "#NUM!", "#NULL!"}
+
 def tabla_hoja(hoja, ocultar_vacias):
-    """DataFrame con la letra de columna de Excel y el número de fila real."""
+    """DataFrame con la letra de columna de Excel y el número de fila real.
+    Las columnas numéricas conservan su valor original (sin redondear)."""
     columnas = list(range(len(hoja["columnas"])))
     if ocultar_vacias and hoja["filas"]:
         columnas = [j for j in columnas if any(not vacio(f["valores"][j]) for f in hoja["filas"])]
@@ -543,28 +568,78 @@ def tabla_hoja(hoja, ocultar_vacias):
     for j in columnas:
         col = hoja["columnas"][j]
         valores = [f["valores"][j] for f in hoja["filas"]]
-        if all(es_numero(v) or vacio(v) for v in valores):          # columna numérica: se puede ordenar
+        if all(es_numero(v) or vacio(v) for v in valores):          # columna numérica
             serie = [float(v) if es_numero(v) else None for v in valores]
         else:
-            serie = [formatear(v).replace("\n", " ") for v in valores]
+            serie = [formatear(v) for v in valores]
         datos[f"{col['letra']} · {col['nombre']}"] = serie
     return pd.DataFrame(datos)
 
+def es_columna_porcentaje(nombre, serie):
+    """Columna de porcentajes guardados como fracción (título con % o 'pct' y valores entre 0 y 1.5)."""
+    n = quitar_acentos(nombre)
+    if not ("%" in n or "pct" in n or "porcentaje" in n) or not pd.api.types.is_numeric_dtype(serie):
+        return False
+    v = serie.dropna()
+    return len(v) > 0 and v.between(0, 1.5).all()
+
+def fmt_numero(v):
+    if v is None or pd.isna(v):
+        return ""
+    return str(int(v)) if float(v).is_integer() else formatear(float(v))
+
+def fmt_porcentaje(v):
+    if v is None or pd.isna(v):
+        return ""
+    return formatear(round(float(v) * 100, 2)) + " %"
+
+def estilo_tabla(df):
+    """Styler de pandas: formato por tipo de columna y realce de errores del Excel."""
+    formatos = {}
+    for col in df.columns:
+        if col == "Fila":
+            formatos[col] = fmt_numero
+        elif es_columna_porcentaje(col, df[col]):
+            formatos[col] = fmt_porcentaje
+        elif pd.api.types.is_numeric_dtype(df[col]):
+            formatos[col] = fmt_numero
+    numericas = [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c])]
+    texto = [c for c in df.columns if c not in numericas]
+    sty = (df.style
+             .format(formatos, na_rep="")
+             .hide(axis="index")
+             .set_table_attributes('class="tabla-excel"')
+             .set_properties(subset=numericas, **{"text-align": "right", "white-space": "nowrap"}))
+    if texto:
+        sty = sty.map(lambda v: "color:#B42318; font-style:italic; background:#FDECEC;"
+                      if isinstance(v, str) and v.strip() in ERRORES_EXCEL else "", subset=texto)
+    if "Fila" in df.columns:
+        sty = sty.set_properties(subset=["Fila"], **{"text-align": "center", "color": COLORES["texto_suave"],
+                                                     "font-weight": "600"})
+    return sty
+
 def mostrar_tabla(hoja):
-    c1, c2 = st.columns([3, 1])
+    c1, c2, c3 = st.columns([3, 2, 1.3])
     buscar = c1.text_input("Buscar en la tabla", key=f"buscar_{hoja['nombre']}", placeholder="Escriba un texto…")
-    ocultar = c2.checkbox("Ocultar columnas vacías", value=True, key=f"ocultar_{hoja['nombre']}")
+    ocultar = c3.checkbox("Ocultar columnas vacías", value=True, key=f"ocultar_{hoja['nombre']}")
     df = tabla_hoja(hoja, ocultar)
     total = len(df)
+    orden = c2.selectbox("Ordenar por", ["Fila (orden del Excel)"] + list(df.columns[1:]),
+                         key=f"orden_{hoja['nombre']}")
+    descendente = c3.checkbox("Descendente", key=f"desc_{hoja['nombre']}")
     if buscar.strip():
         q = quitar_acentos(buscar.strip())
-        mascara = df.apply(lambda fila: any(q in quitar_acentos(formatear(v)) for v in fila), axis=1)
+        mascara = df.apply(lambda fila: any(q in quitar_acentos(fmt_numero(v) if isinstance(v, float) else v)
+                                            for v in fila), axis=1)
         df = df[mascara] if len(df) else df
-    st.dataframe(df, hide_index=True, width="stretch",
-                 height=min(560, 38 + 35 * max(len(df), 1)),
-                 column_config={"Fila": st.column_config.NumberColumn("Fila", width="small", format="%d")})
+    col_orden = "Fila" if orden.startswith("Fila (") else orden
+    if col_orden in df.columns and len(df):
+        clave = None if pd.api.types.is_numeric_dtype(df[col_orden]) else \
+            (lambda s: s.map(lambda v: quitar_acentos(v) if v else "￿"))
+        df = df.sort_values(col_orden, ascending=not descendente, key=clave, na_position="last")
+    st.markdown(f"<div class='tabla-contenedor'>{estilo_tabla(df).to_html()}</div>", unsafe_allow_html=True)
     st.caption(f"Filas mostradas: {len(df)} de {total}  ·  Columnas: {len(df.columns) - 1}  ·  "
-               f"Toque un encabezado para ordenar; deslice la tabla hacia los lados para ver más columnas.")
+               f"En celular, deslice la tabla hacia los lados para ver más columnas.")
 
 
 # =====================================================================
