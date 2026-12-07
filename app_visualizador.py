@@ -1,25 +1,29 @@
 # =====================================================================
-# VISUALIZADOR DE DATOS – DIAGNÓSTICO DE DIRECTORES (prototipo v1)
-# Lee un libro de Excel y muestra cada hoja en una ventana amigable.
+# VISUALIZADOR DE DATOS – DIAGNÓSTICO DE DIRECTORES (versión web, Streamlit)
+# Lee un libro de Excel (link de Google Drive, archivo subido o ejemplo local)
+# y muestra cada hoja en una página web.
+#
+# Para abrirla:   streamlit run app_visualizador.py
+# La página se adapta a computadora, tableta y celular (estilos en B.1).
 # =====================================================================
 
 # =====================================================================
 # PARTE 0 · CONFIGURACIÓN
 # =====================================================================
-import os, re, unicodedata, datetime as dt
-import tkinter as tk
-from tkinter import ttk, filedialog, messagebox
+import os, re, io, html, unicodedata, datetime as dt
 import openpyxl
+import pandas as pd
+import requests
+import streamlit as st
 from openpyxl.utils import get_column_letter, range_boundaries
 
-CARPETA = r"C:\Users\mauri\OneDrive\Documents\Auditor Educativo\Programas\Visualizador de datos diagnostico directores"
-ARCHIVO_EXCEL = os.path.join(CARPETA, "12345-CENTRO ESCOLAR CIPOTES- INDICADORES.xlsx")
+CARPETA = os.path.dirname(os.path.abspath(__file__))
+ARCHIVO_EJEMPLO = os.path.join(CARPETA, "12345-CENTRO ESCOLAR CIPOTES- INDICADORES.xlsx")
 
 HOJA_DESCRIPCION = "Descripción Completa"       # hoja de indicadores (si no existe, se busca sola; p. ej. «Descripción Rúbrica»)
 ETIQUETAS_IGNORAR = {"mes2", "subject", "valores"}  # restos de tablas dinámicas que no aportan
 FILAS_BUSQUEDA_ENCABEZADO = 10                  # filas iniciales donde se busca el encabezado
-ANCHO_MIN_COL, ANCHO_MAX_COL = 70, 260          # ancho de columnas (px)
-TEXTO_METRICA_LINEAS = 5                        # alto (líneas) de "Métrica disponible" y "Cálculo"
+ALTO_TEXTO_METRICA = 150                        # alto (px) de "Métrica disponible" y "Cálculo"
 
 # Datos de interés para autoevaluación, por hoja (nombre exacto de la hoja en Excel).
 #   "titulos": rango con los títulos de cada dato ("C2:H2") o celdas sueltas separadas por coma ("F4,I4").
@@ -71,16 +75,10 @@ DATOS_INTERES = {
     "C 6.3 Acceso a la plataforma":   {"titulos": "G1:H1", "valores": "G2:H2", "formato": "fraccion"},
 }
 
-# Cerrar la ventana automáticamente (solo para pruebas; 0 = no cerrar)
-CERRAR_AUTOMATICO_MS = int(os.environ.get("VISOR_AUTOCERRAR_MS", "0"))
-
 COLORES = {
-    "fondo": "#F4F6F9", "panel": "#FFFFFF", "primario": "#1F4E79",
-    "primario_claro": "#DCE6F2", "texto": "#1E2A38", "texto_suave": "#5B6B7C",
-    "fila_par": "#FFFFFF", "fila_impar": "#F2F6FB", "seleccion": "#FFE699",
+    "primario": "#1F4E79", "primario_claro": "#DCE6F2", "texto": "#1E2A38", "texto_suave": "#5B6B7C",
     "nivel1": "#F8CBAD", "nivel2": "#FFE699", "nivel3": "#C6E0B4", "nivel4": "#A9D08E",
 }
-FUENTE = "Segoe UI"
 
 
 # =====================================================================
@@ -334,345 +332,381 @@ def leer_datos_interes(hoja):
         datos.append((titulo, texto or "—", f"{get_column_letter(cv)}{fv}", descripcion))
     return datos
 
-# A.6 Carga completa del libro --------------------------------------------
-def cargar_libro(ruta):
-    wb_val = openpyxl.load_workbook(ruta, data_only=True)
-    wb_form = openpyxl.load_workbook(ruta, data_only=False)
+# A.6 Carga completa del libro (desde bytes) ------------------------------
+@st.cache_data(show_spinner="Leyendo el Excel…")
+def cargar_libro(contenido, nombre_archivo):
+    wb_val = openpyxl.load_workbook(io.BytesIO(contenido), data_only=True)
+    wb_form = openpyxl.load_workbook(io.BytesIO(contenido), data_only=False)
     hojas = {}
     for ws in wb_val.worksheets:
         hoja = construir_hoja(ws.title, ws, wb_form[ws.title])
         if hoja:
             hojas[ws.title] = hoja
     desc = buscar_hoja_descripcion(hojas)
-    return {"ruta": ruta, "hojas": hojas, "centro": nombre_centro(hojas, desc),
+    return {"ruta": nombre_archivo, "hojas": hojas, "centro": nombre_centro(hojas, desc),
             "indicadores": leer_indicadores(desc)}
 
+# A.7 Descarga desde Google Drive -----------------------------------------
+def id_de_drive(link):
+    """Extrae el ID del archivo de un link de Google Drive / Google Sheets."""
+    for patron in (r"/d/([A-Za-z0-9_-]{20,})", r"[?&]id=([A-Za-z0-9_-]{20,})"):
+        m = re.search(patron, link)
+        if m:
+            return m.group(1)
+    if re.fullmatch(r"[A-Za-z0-9_-]{20,}", link.strip()):
+        return link.strip()
+    return None
+
+@st.cache_data(show_spinner="Descargando desde Google Drive…", ttl=600)
+def descargar_de_drive(link):
+    """Devuelve los bytes del .xlsx. Funciona con archivos compartidos como
+    'Cualquier persona con el enlace' (Excel subido a Drive o Google Sheets)."""
+    archivo_id = id_de_drive(link)
+    if not archivo_id:
+        raise ValueError("No se reconoce el link. Copie el enlace de 'Compartir' del archivo en Google Drive.")
+    if "docs.google.com/spreadsheets" in link:
+        urls = [f"https://docs.google.com/spreadsheets/d/{archivo_id}/export?format=xlsx"]
+    else:
+        urls = [f"https://drive.usercontent.google.com/download?id={archivo_id}&export=download&confirm=t",
+                f"https://docs.google.com/spreadsheets/d/{archivo_id}/export?format=xlsx"]
+    for url in urls:
+        r = requests.get(url, timeout=60)
+        if r.ok and r.content[:2] == b"PK":            # un .xlsx es un ZIP: empieza con "PK"
+            return r.content
+    raise ValueError("No se pudo descargar el archivo. Verifique que esté compartido como "
+                     "'Cualquier persona con el enlace' y que sea un Excel (.xlsx) o una Hoja de cálculo de Google.")
+
 
 # =====================================================================
-# PARTE B · INTERFAZ (ventana principal)
+# PARTE B · PÁGINA WEB
 # =====================================================================
-class VisorExcel(tk.Tk):
 
-    # B.1 Construcción de la ventana ------------------------------------
-    def __init__(self, libro):
-        super().__init__()
-        self.libro, self.hoja, self.filas_visibles, self.cols_vis = libro, None, [], []
-        self.col_sel, self.orden_desc = None, False
-        self.title("Visualizador de datos – Diagnóstico de directores")
-        self.geometry("1400x820")
-        try:
-            self.state("zoomed")                       # abrir maximizada (Windows)
-        except tk.TclError:
-            pass
-        self.configure(bg=COLORES["fondo"])
-        self._estilos()
-        self._cabecera()
-        cuerpo = tk.PanedWindow(self, orient="horizontal", bg=COLORES["fondo"], sashwidth=6, bd=0)
-        cuerpo.pack(fill="both", expand=True, padx=10, pady=(0, 6))
-        cuerpo.add(self._panel_hojas(cuerpo), minsize=230)
-        cuerpo.add(self._panel_central(cuerpo), minsize=600, stretch="always")
-        self.estado = tk.Label(self, anchor="w", bg=COLORES["primario_claro"], fg=COLORES["texto"],
-                               font=(FUENTE, 9), padx=10)
-        self.estado.pack(fill="x", side="bottom")
-        self._llenar_lista_hojas()
+# B.1 Estilos ---------------------------------------------------------------
+def aplicar_estilos():
+    c = COLORES
+    st.markdown(f"""
+    <style>
+      .block-container {{ padding-top: 3.2rem; max-width: 100%; }}
+      .cabecera {{ background:{c['primario']}; color:white; padding:12px 18px; border-radius:8px;
+                   font-size:1.35rem; font-weight:700; margin-bottom:6px; }}
+      .cabecera span {{ display:block; font-size:0.85rem; font-weight:400; color:{c['primario_claro']};
+                        margin-top:2px; }}
+      .paso {{ background:{c['primario_claro']}; color:{c['texto']}; border-left:5px solid {c['primario']};
+               border-radius:6px; padding:10px 14px; margin:10px 0 12px; font-size:0.95rem; }}
+      .paso b {{ display:block; color:{c['primario']}; font-size:1.05rem; margin-bottom:2px; }}
+      .usuario {{ color:{c['primario']}; font-weight:700; font-size:0.9rem; margin-bottom:6px; }}
+      .usuario span {{ color:{c['texto_suave']}; font-weight:400; font-size:0.8rem; }}
+      .centro {{ color:{c['primario']}; font-weight:700; font-size:1.05rem; margin:4px 0 10px; }}
+      .ind-titulo {{ color:{c['primario']}; font-size:1.25rem !important; font-weight:700; margin:0; }}
+      .ind-info {{ color:{c['texto_suave']}; font-size:0.88rem !important; margin:2px 0 8px; }}
+      .caja-titulo {{ background:{c['primario_claro']}; color:{c['primario']}; font-weight:700;
+                      font-size:0.85rem; padding:4px 8px; border-radius:6px 6px 0 0; }}
+      .caja-texto {{ border:1px solid {c['primario_claro']}; border-top:none; border-radius:0 0 6px 6px;
+                     padding:6px 8px; font-size:0.85rem; color:{c['texto']}; background:white;
+                     overflow-y:auto; white-space:pre-wrap; }}
+      .rubrica {{ display:flex; flex-wrap:wrap; gap:6px; margin:10px 0; }}
+      .nivel {{ flex:1 1 180px; padding:6px 8px; border-radius:6px; font-size:0.78rem; color:{c['texto']};
+                white-space:pre-wrap; }}
+      .nivel b {{ display:block; margin-bottom:2px; }}
+      .interes-titulo {{ color:{c['primario']}; font-size:1.1rem; font-weight:700; margin:8px 0 4px; }}
+      .tarjetas {{ display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px; }}
+      .tarjeta {{ flex:1 1 150px; background:{c['primario_claro']}; border-radius:6px; padding:8px;
+                  text-align:center; }}
+      .tarjeta .t {{ color:{c['texto_suave']}; font-weight:700; font-size:0.8rem; }}
+      .tarjeta .v {{ color:{c['primario']}; font-weight:700; font-size:1.5rem; line-height:1.3; }}
+      .tarjeta .v.largo {{ font-size:0.95rem; }}
+      .tarjeta .c {{ color:{c['texto_suave']}; font-size:0.65rem; }}
+      .tarjeta .d {{ color:{c['texto_suave']}; font-size:0.75rem; font-style:italic; margin-top:2px; }}
+      .pendiente {{ color:{c['texto_suave']}; font-style:italic; font-size:0.88rem; margin-bottom:12px; }}
+      .caja-texto {{ margin-bottom:8px; }}
 
-    def _estilos(self):
-        st = ttk.Style(self)
-        st.theme_use("clam")
-        st.configure("Treeview", font=(FUENTE, 10), rowheight=26, background=COLORES["panel"],
-                     fieldbackground=COLORES["panel"], foreground=COLORES["texto"])
-        st.configure("Treeview.Heading", font=(FUENTE, 9, "bold"), background=COLORES["primario"],
-                     foreground="white", relief="flat", padding=(4, 6))
-        st.map("Treeview.Heading", background=[("active", "#2E6DA4")])
-        st.map("Treeview", background=[("selected", COLORES["seleccion"])],
-               foreground=[("selected", COLORES["texto"])])
-        st.configure("Hojas.Treeview", font=(FUENTE, 10), rowheight=28)
-        st.configure("TButton", font=(FUENTE, 9), padding=(8, 4))
+      /* Tabla de datos (generada con pandas Styler) */
+      .tabla-contenedor {{ max-height:620px; overflow:auto; border:1px solid {c['primario_claro']};
+                           border-radius:8px; margin:4px 0 6px; background:white; }}
+      .tabla-excel {{ border-collapse:separate; border-spacing:0; width:max-content; min-width:100%; font-size:0.84rem;
+                      color:{c['texto']}; }}
+      .tabla-excel thead th {{ position:sticky; top:0; z-index:2; background:{c['primario']}; color:white;
+                               font-weight:600; text-align:left; padding:8px 10px; vertical-align:bottom;
+                               border-right:1px solid rgba(255,255,255,0.18); min-width:70px; max-width:220px;
+                               white-space:normal; overflow-wrap:break-word; }}
+      .tabla-excel tbody td {{ padding:6px 10px; border-bottom:1px solid #E6ECF3; vertical-align:top;
+                               white-space:normal; overflow-wrap:break-word; word-break:normal;
+                               min-width:50px; max-width:340px; }}
+      .tabla-excel tbody tr:nth-child(even) td {{ background:#F4F7FB; }}
+      .tabla-excel tbody tr:hover td {{ background:#FFF4CC; }}
+      .tabla-excel thead th:first-child, .tabla-excel tbody td:first-child {{ position:sticky; left:0; z-index:1;
+                               min-width:44px; }}
+      .tabla-excel tbody td:first-child {{ background:#EEF3F9 !important; }}
+      .tabla-excel thead th:first-child {{ z-index:3; }}
 
-    def _cabecera(self):
-        barra = tk.Frame(self, bg=COLORES["primario"])
-        barra.pack(fill="x")
-        tk.Label(barra, text="Diagnóstico de directores · Visualizador de datos", bg=COLORES["primario"],
-                 fg="white", font=(FUENTE, 15, "bold"), padx=14, pady=8).pack(side="left")
-        ttk.Button(barra, text="Abrir otro Excel…", command=self._abrir_otro).pack(side="right", padx=12)
-        self.lbl_centro = tk.Label(self, text=self.libro["centro"], bg=COLORES["fondo"],
-                                   fg=COLORES["primario"], font=(FUENTE, 11, "bold"), anchor="w", padx=14, pady=6)
-        self.lbl_centro.pack(fill="x")
+      /* Selector de hoja para celular: oculto en pantallas grandes (allí está la lista lateral) */
+      .st-key-nav_movil {{ display:none; }}
 
-    # B.2 Panel izquierdo: lista de hojas -------------------------------
-    def _panel_hojas(self, padre):
-        marco = tk.Frame(padre, bg=COLORES["panel"])
-        tk.Label(marco, text="Hojas del archivo", bg=COLORES["panel"], fg=COLORES["texto"],
-                 font=(FUENTE, 11, "bold"), anchor="w", padx=8, pady=6).pack(fill="x")
-        self.lista = ttk.Treeview(marco, columns=("filas",), show="tree headings", style="Hojas.Treeview",
-                                  selectmode="browse")
-        self.lista.heading("#0", text="Hoja")
-        self.lista.heading("filas", text="Filas")
-        self.lista.column("#0", width=190)
-        self.lista.column("filas", width=48, anchor="center")
-        sb = ttk.Scrollbar(marco, orient="vertical", command=self.lista.yview)
-        self.lista.configure(yscrollcommand=sb.set)
-        sb.pack(side="right", fill="y")
-        self.lista.pack(fill="both", expand=True)
-        self.lista.bind("<<TreeviewSelect>>", lambda e: self._mostrar_hoja(self.lista.selection()[0]))
-        return marco
+      /* ---------- Tabletas y celulares ---------- */
+      @media (max-width: 768px) {{
+        .st-key-nav_movil {{ display:block; }}
+        .block-container {{ padding:3.4rem 0.8rem 1.5rem; }}
+        .cabecera {{ font-size:1.05rem; padding:10px 12px; }}
+        .centro {{ font-size:0.92rem; }}
+        .ind-titulo {{ font-size:1.05rem !important; }}
+        .ind-info {{ font-size:0.8rem !important; }}
+        .caja-texto {{ height:auto !important; max-height:200px; }}
+        .nivel {{ flex:1 1 calc(50% - 6px); font-size:0.75rem; }}
+        .tarjeta {{ flex:1 1 calc(50% - 6px); padding:6px; }}
+        .tarjeta .v {{ font-size:1.2rem; }}
+        .interes-titulo {{ font-size:1rem; }}
+        .tabla-excel {{ font-size:0.76rem; }}
+        .tabla-excel thead th, .tabla-excel tbody td {{ padding:5px 7px; }}
+        .tabla-contenedor {{ max-height:480px; }}
+      }}
+      /* ---------- Celulares angostos ---------- */
+      @media (max-width: 420px) {{
+        .nivel {{ flex-basis:100%; }}
+        .tarjeta .t {{ font-size:0.72rem; }}
+      }}
+    </style>""", unsafe_allow_html=True)
 
-    def _llenar_lista_hojas(self):
-        self.lista.delete(*self.lista.get_children())
-        for nombre, hoja in self.libro["hojas"].items():
-            self.lista.insert("", "end", iid=nombre, text=nombre, values=(len(hoja["filas"]),))
-        if self.libro["hojas"]:
-            primera = next(iter(self.libro["hojas"]))
-            self.lista.selection_set(primera)
+def esc(texto):
+    return html.escape(str(texto))
 
-    # B.3 Panel central: ficha del indicador + tabla --------------------
-    def _panel_central(self, padre):
-        marco = tk.Frame(padre, bg=COLORES["fondo"])
-        self.ficha = tk.Frame(marco, bg=COLORES["panel"], highlightbackground=COLORES["primario_claro"],
-                              highlightthickness=1)
-        self.ficha.pack(fill="x", pady=(0, 6))
-        self.lbl_titulo = tk.Label(self.ficha, bg=COLORES["panel"], fg=COLORES["primario"],
-                                   font=(FUENTE, 13, "bold"), anchor="w", padx=10, pady=4)
-        self.lbl_titulo.pack(fill="x")
-        self.lbl_info = tk.Label(self.ficha, bg=COLORES["panel"], fg=COLORES["texto_suave"], font=(FUENTE, 9),
-                                 anchor="w", justify="left", padx=10, wraplength=760)
-        self.lbl_info.pack(fill="x")
-        self.metricas = tk.Frame(self.ficha, bg=COLORES["panel"])
-        self.metricas.pack(fill="x", padx=10, pady=(4, 2))
-        self.txt_disponible = self._recuadro_texto(self.metricas, "Métrica disponible", 0)
-        self.txt_calculo = self._recuadro_texto(self.metricas, "Cálculo de la métrica para la autoevaluación", 1)
-        self.metricas.columnconfigure(0, weight=1, uniform="met")
-        self.metricas.columnconfigure(1, weight=1, uniform="met")
-        self.rubrica = tk.Frame(self.ficha, bg=COLORES["panel"])
-        self.rubrica.pack(fill="x", padx=10, pady=(2, 8))
-        self.interes = tk.Frame(self.ficha, bg=COLORES["panel"])
-        tk.Label(self.interes, text="Datos de interés para autoevaluación", bg=COLORES["panel"],
-                 fg=COLORES["primario"], font=(FUENTE, 11, "bold"), anchor="w").pack(fill="x")
-        self.interes_datos = tk.Frame(self.interes, bg=COLORES["panel"])
-        self.interes_datos.pack(fill="x", pady=(2, 0))
+# B.2 Inicio de sesión con Google, origen del archivo y lista de hojas ------
+def login_configurado():
+    """True si .streamlit/secrets.toml (o los Secrets de Streamlit Cloud) traen la sección [auth]."""
+    try:
+        return "auth" in st.secrets
+    except Exception:
+        return False
 
-        herr = tk.Frame(marco, bg=COLORES["fondo"])
-        herr.pack(fill="x", pady=(0, 4))
-        tk.Label(herr, text="Buscar:", bg=COLORES["fondo"], font=(FUENTE, 10)).pack(side="left")
-        self.var_buscar = tk.StringVar()
-        self.var_buscar.trace_add("write", lambda *a: self._filtrar())
-        ttk.Entry(herr, textvariable=self.var_buscar, width=32).pack(side="left", padx=6)
-        ttk.Button(herr, text="Limpiar", command=lambda: self.var_buscar.set("")).pack(side="left")
-        ttk.Button(herr, text="Ordenar columna ↓↑", command=self._ordenar).pack(side="left", padx=6)
-        self.var_ocultar_vacias = tk.BooleanVar(value=True)
-        ttk.Checkbutton(herr, text="Ocultar columnas vacías", variable=self.var_ocultar_vacias,
-                        command=self._redibujar).pack(side="left", padx=6)
+def pedir_inicio_sesion():
+    """Paso 1: exige entrar con una cuenta de Google. Devuelve True si el usuario ya inició sesión."""
+    if not login_configurado():
+        st.error("El inicio de sesión con Google aún no está configurado. Agregue la sección [auth] "
+                 "en los *Secrets* de la app (vea el archivo `secrets_ejemplo.toml`).")
+        return False
+    if st.user.get("is_logged_in", False):
+        st.sidebar.markdown(f"<div class='usuario'>👤 {esc(st.user.get('name', ''))}<br>"
+                            f"<span>{esc(st.user.get('email', ''))}</span></div>", unsafe_allow_html=True)
+        st.sidebar.button("Cerrar sesión", on_click=st.logout, use_container_width=True)
+        return True
+    st.markdown("<div class='paso'><b>Paso 1 · Iniciar sesión</b>"
+                "Ingrese con su cuenta de Gmail (Google) para continuar.</div>", unsafe_allow_html=True)
+    st.button("Iniciar sesión con Google", on_click=st.login, type="primary", icon=":material/login:")
+    return False
 
-        tabla = tk.Frame(marco, bg=COLORES["panel"])
-        tabla.pack(fill="both", expand=True)
-        self.tabla = ttk.Treeview(tabla, show="headings", selectmode="browse")
-        sy = ttk.Scrollbar(tabla, orient="vertical", command=self.tabla.yview)
-        sx = ttk.Scrollbar(tabla, orient="horizontal", command=self.tabla.xview)
-        self.tabla.configure(yscrollcommand=sy.set, xscrollcommand=sx.set)
-        sy.pack(side="right", fill="y")
-        sx.pack(side="bottom", fill="x")
-        self.tabla.pack(fill="both", expand=True)
-        self.tabla.tag_configure("par", background=COLORES["fila_par"])
-        self.tabla.tag_configure("impar", background=COLORES["fila_impar"])
-        self.tabla.bind("<ButtonRelease-1>", self._clic_tabla)
-        return marco
+def elegir_archivo():
+    """Paso 2: subir el .xlsx o pegar el link de Drive. El libro cargado queda guardado en la sesión;
+    en la barra lateral aparece el botón «Cambiar archivo» para elegir otro."""
+    if st.session_state.get("libro"):
+        libro = st.session_state["libro"]
+        st.sidebar.header("Archivo de datos")
+        st.sidebar.caption(libro["ruta"])
+        if st.sidebar.button("Cambiar archivo", use_container_width=True):
+            del st.session_state["libro"]
+            st.rerun()
+        return libro
+    st.markdown("<div class='paso'><b>Paso 2 · Archivo de datos</b>"
+                "Suba el archivo Excel (.xlsx) o escriba el link del archivo en Google Drive.</div>",
+                unsafe_allow_html=True)
+    opciones = ["Subir archivo", "Link de Google Drive"]
+    if os.path.exists(ARCHIVO_EJEMPLO):
+        opciones.append("Archivo de ejemplo")
+    origen = st.radio("Origen del Excel", opciones, horizontal=True, label_visibility="collapsed")
+    libro = None
+    try:
+        if origen == "Subir archivo":
+            subido = st.file_uploader("Excel (.xlsx)", type=["xlsx", "xlsm"])
+            if subido:
+                libro = cargar_libro(subido.getvalue(), subido.name)
+        elif origen == "Link de Google Drive":
+            link = st.text_input("Link del archivo en Google Drive",
+                                 placeholder="https://drive.google.com/file/d/…")
+            st.caption("El archivo debe estar compartido como «Cualquier persona con el enlace».")
+            if link.strip():
+                libro = cargar_libro(descargar_de_drive(link.strip()), "Google Drive")
+        elif st.button("Abrir archivo de ejemplo"):
+            with open(ARCHIVO_EJEMPLO, "rb") as f:
+                libro = cargar_libro(f.read(), os.path.basename(ARCHIVO_EJEMPLO))
+    except Exception as e:
+        st.error(str(e))
+    if libro:
+        st.session_state["libro"] = libro
+        st.rerun()
+    return None
 
-    def _recuadro_texto(self, padre, titulo, columna):
-        """Recuadro con título y texto de solo lectura (con barra si el texto es largo)."""
-        caja = tk.Frame(padre, bg=COLORES["primario_claro"], padx=1, pady=1)
-        caja.grid(row=0, column=columna, sticky="nsew", padx=(0 if columna == 0 else 3, 3 if columna == 0 else 0))
-        tk.Label(caja, text=titulo, bg=COLORES["primario_claro"], fg=COLORES["primario"],
-                 font=(FUENTE, 9, "bold"), anchor="w", padx=6, pady=2).pack(fill="x")
-        interior = tk.Frame(caja, bg=COLORES["panel"])
-        interior.pack(fill="both", expand=True)
-        txt = tk.Text(interior, wrap="word", height=TEXTO_METRICA_LINEAS, font=(FUENTE, 9), bg=COLORES["panel"],
-                      fg=COLORES["texto"], relief="flat", padx=6, pady=4, width=10)
-        sb = ttk.Scrollbar(interior, orient="vertical", command=txt.yview)
-        txt.configure(yscrollcommand=sb.set, state="disabled")
-        sb.pack(side="right", fill="y")
-        txt.pack(side="left", fill="both", expand=True)
-        return txt
+def _sincronizar(origen, destino):
+    st.session_state[destino] = st.session_state[origen]
 
-    def _mostrar_datos_interes(self):
-        """Tarjetas con los datos clave de la hoja (debajo de los niveles 1–4)."""
-        for w in self.interes_datos.winfo_children():
-            w.destroy()
-        self.interes_datos.configure(height=1)
-        datos = leer_datos_interes(self.hoja)
-        if not datos:
-            tk.Label(self.interes_datos, text="Pendiente: aún no se han definido los datos de interés para esta hoja.",
-                     bg=COLORES["panel"], fg=COLORES["texto_suave"], font=(FUENTE, 9, "italic"),
-                     anchor="w").pack(fill="x")
-            return
-        for titulo, valor, celda, descripcion in datos:
-            t = tk.Frame(self.interes_datos, bg=COLORES["primario_claro"], padx=8, pady=4)
-            t.pack(side="left", fill="both", expand=True, padx=2)
-            tk.Label(t, text=titulo, bg=COLORES["primario_claro"], fg=COLORES["texto_suave"],
-                     font=(FUENTE, 9, "bold"), wraplength=230, justify="center").pack()
-            if descripcion:
-                tk.Label(t, text=descripcion, bg=COLORES["primario_claro"], fg=COLORES["texto_suave"],
-                         font=(FUENTE, 8, "italic"), wraplength=260, justify="center").pack()
-            tk.Label(t, text=valor, bg=COLORES["primario_claro"], fg=COLORES["primario"],
-                     font=(FUENTE, 15 if len(valor) <= 14 else 10, "bold"), wraplength=230,
-                     justify="center").pack()
-            tk.Label(t, text=f"celda {celda}" if celda else "dato por completar", bg=COLORES["primario_claro"], fg=COLORES["texto_suave"],
-                     font=(FUENTE, 7)).pack()
+def elegir_hoja(libro):
+    """Lista de hojas en la barra lateral y, en celulares, un selector arriba de la ficha.
+    Ambos controles están sincronizados."""
+    nombres = list(libro["hojas"])
+    if st.session_state.get("hoja_lateral") not in nombres:
+        st.session_state["hoja_lateral"] = st.session_state["hoja_movil"] = nombres[0]
+    etiqueta = lambda n: f"{n}  ({len(libro['hojas'][n]['filas'])})"
+    st.sidebar.header("Hojas del archivo")
+    st.sidebar.radio("Hoja", nombres, key="hoja_lateral", label_visibility="collapsed", format_func=etiqueta,
+                     on_change=_sincronizar, args=("hoja_lateral", "hoja_movil"))
+    with st.container(key="nav_movil"):
+        st.selectbox("Hoja", nombres, key="hoja_movil", format_func=etiqueta,
+                     on_change=_sincronizar, args=("hoja_movil", "hoja_lateral"))
+    return st.session_state["hoja_lateral"]
 
-    def _poner_texto(self, widget, texto):
-        widget.configure(state="normal")
-        widget.delete("1.0", "end")
-        widget.insert("1.0", texto or "—")
-        widget.configure(state="disabled")
+# B.3 Ficha del indicador ----------------------------------------------------
+def mostrar_ficha(libro, hoja):
+    cod = codigo_de_hoja(hoja["nombre"])
+    ind = libro["indicadores"].get(cod) if cod else None
+    if not ind:
+        st.markdown(f"<p class='ind-titulo'>{esc(hoja['nombre'])}</p>"
+                    f"<p class='ind-info'>{esc(' · '.join(hoja['notas'][:2]) or 'Hoja de datos')}</p>",
+                    unsafe_allow_html=True)
+        if hoja["nombre"] in DATOS_INTERES:
+            mostrar_datos_interes(hoja)
+        return
+    def campo(prueba):
+        return formatear(next((v for k, v in ind.items() if prueba(quitar_acentos(k))), ""))
+    sub = campo(lambda k: "subcategoria" in k)
+    st.markdown(
+        f"<p class='ind-titulo'>{esc(cod)} · {esc(sub)}</p>"
+        f"<p class='ind-info'>Componente del PME: {esc(campo(lambda k: 'componente' in k))} &nbsp;|&nbsp; "
+        f"Código: {esc(cod)} &nbsp;|&nbsp; Métrica: {esc(campo(lambda k: k == 'metrica'))}</p>",
+        unsafe_allow_html=True)
 
-    # B.4 Mostrar una hoja ----------------------------------------------
-    def _mostrar_hoja(self, nombre):
-        self.hoja = None                                # evita refrescos a medio cambiar
-        self.var_buscar.set("")
-        self.hoja = self.libro["hojas"][nombre]
-        self.col_sel, self.orden_desc = None, False
-        self._ficha_indicador()
-        self._redibujar()
-    def _ficha_indicador(self):
-        for w in self.rubrica.winfo_children():
-            w.destroy()
-        self.rubrica.configure(height=1)                # que no quede espacio vacío si no hay rúbrica
-        h = self.hoja
-        cod = codigo_de_hoja(h["nombre"])
-        ind = self.libro["indicadores"].get(cod) if cod else None
-        if ind:
-            claves = list(ind.keys())
-            sub = next((ind[k] for k in claves if "subcategoria" in quitar_acentos(k)), "")
-            met = next((ind[k] for k in claves if quitar_acentos(k) == "metrica"), "")
-            comp = next((ind[k] for k in claves if "componente" in quitar_acentos(k)), "")
-            disp = next((ind[k] for k in claves if "metrica disponible" in quitar_acentos(k)), "")
-            calc = next((ind[k] for k in claves if "calculo de la metrica" in quitar_acentos(k)), "")
-            self.lbl_titulo.config(text=f"{cod} · {formatear(sub)}")
-            self.lbl_info.config(text=f"Componente del PME: {formatear(comp)}    |    Código: {cod}    |    "
-                                      f"Métrica: {formatear(met)}")
-            self._poner_texto(self.txt_disponible, formatear(disp))
-            self._poner_texto(self.txt_calculo, formatear(calc))
-            self.metricas.pack(fill="x", padx=10, pady=(4, 2), before=self.rubrica)
-            self.interes.pack(fill="x", padx=10, pady=(0, 8), after=self.rubrica)
-            self._mostrar_datos_interes()
-            for n in ("1", "2", "3", "4"):
-                if n in ind and not vacio(ind[n]):
-                    tk.Label(self.rubrica, text=f"Nivel {n}\n{formatear(ind[n])}", bg=COLORES[f"nivel{n}"],
-                             fg=COLORES["texto"], font=(FUENTE, 8), justify="left", anchor="nw",
-                             wraplength=185, padx=6, pady=4).pack(side="left", fill="both", expand=True, padx=2)
+    col1, col2 = st.columns(2)
+    for col, titulo, texto in (
+            (col1, "Métrica disponible", campo(lambda k: "metrica disponible" in k)),
+            (col2, "Cálculo de la métrica para la autoevaluación", campo(lambda k: "calculo de la metrica" in k))):
+        col.markdown(f"<div class='caja-titulo'>{titulo}</div>"
+                     f"<div class='caja-texto' style='height:{ALTO_TEXTO_METRICA}px'>{esc(texto or '—')}</div>",
+                     unsafe_allow_html=True)
+
+    niveles = "".join(
+        f"<div class='nivel' style='background:{COLORES['nivel' + n]}'><b>Nivel {n}</b>{esc(formatear(ind[n]))}</div>"
+        for n in ("1", "2", "3", "4") if n in ind and not vacio(ind[n]))
+    if niveles:
+        st.markdown(f"<div class='rubrica'>{niveles}</div>", unsafe_allow_html=True)
+
+    mostrar_datos_interes(hoja)
+
+def mostrar_datos_interes(hoja):
+    st.markdown("<div class='interes-titulo'>Datos de interés para autoevaluación</div>", unsafe_allow_html=True)
+    datos = leer_datos_interes(hoja)
+    if not datos:
+        st.markdown("<div class='pendiente'>Pendiente: aún no se han definido los datos de interés "
+                    "para esta hoja.</div>", unsafe_allow_html=True)
+        return
+    tarjetas = "".join(
+        f"<div class='tarjeta'><div class='t'>{esc(t)}</div>"
+        + (f"<div class='d'>{esc(d)}</div>" if d else "")
+        + f"<div class='v{' largo' if len(v) > 14 else ''}'>{esc(v)}</div><div class='c'>{'celda ' + esc(c) if c else 'dato por completar'}</div></div>"
+        for t, v, c, d in datos)
+    st.markdown(f"<div class='tarjetas'>{tarjetas}</div>", unsafe_allow_html=True)
+
+# B.4 Tabla de datos (formato con pandas Styler) ------------------------------
+ERRORES_EXCEL = {"#DIV/0!", "#REF!", "#N/A", "#VALUE!", "#NAME?", "#NUM!", "#NULL!"}
+
+def tabla_hoja(hoja, ocultar_vacias):
+    """DataFrame con la letra de columna de Excel y el número de fila real.
+    Las columnas numéricas conservan su valor original (sin redondear)."""
+    columnas = list(range(len(hoja["columnas"])))
+    if ocultar_vacias and hoja["filas"]:
+        columnas = [j for j in columnas if any(not vacio(f["valores"][j]) for f in hoja["filas"])]
+    datos = {"Fila": [f["excel"] for f in hoja["filas"]]}
+    for j in columnas:
+        col = hoja["columnas"][j]
+        valores = [f["valores"][j] for f in hoja["filas"]]
+        if all(es_numero(v) or vacio(v) for v in valores):          # columna numérica
+            serie = [float(v) if es_numero(v) else None for v in valores]
         else:
-            self.metricas.pack_forget()
-            self.interes.pack_forget()
-            self.lbl_titulo.config(text=h["nombre"])
-            notas = " · ".join(h["notas"][:2])
-            self.lbl_info.config(text=notas if notas else "Hoja de datos")
+            serie = [formatear(v) for v in valores]
+        datos[f"{col['letra']} · {col['nombre']}"] = serie
+    return pd.DataFrame(datos)
 
-    def _columnas_visibles(self):
-        h = self.hoja
-        if not self.var_ocultar_vacias.get():
-            return list(range(len(h["columnas"])))
-        return [j for j in range(len(h["columnas"]))
-                if any(not vacio(f["valores"][j]) for f in h["filas"]) or not h["filas"]]
+def es_columna_porcentaje(nombre, serie):
+    """Columna de porcentajes guardados como fracción (título con % o 'pct' y valores entre 0 y 1.5)."""
+    n = quitar_acentos(nombre)
+    if not ("%" in n or "pct" in n or "porcentaje" in n) or not pd.api.types.is_numeric_dtype(serie):
+        return False
+    v = serie.dropna()
+    return len(v) > 0 and v.between(0, 1.5).all()
 
-    def _redibujar(self):
-        if not self.hoja:
-            return
-        h = self.hoja
-        self.cols_vis = self._columnas_visibles()
-        ids = ["fila"] + [f"c{j}" for j in self.cols_vis]
-        self.tabla.delete(*self.tabla.get_children())
-        self.tabla.configure(columns=ids)
-        self.tabla.heading("fila", text="Fila", command=lambda: None)
-        self.tabla.column("fila", width=46, minwidth=40, anchor="center", stretch=False)
-        for j in self.cols_vis:
-            col = h["columnas"][j]
-            titulo = col["nombre"] if len(col["nombre"]) <= 38 else col["nombre"][:36] + "…"
-            self.tabla.heading(f"c{j}", text=f"{col['letra']} · {titulo}",
-                               command=lambda j=j: self._clic_encabezado(j))
-            largo = max([len(titulo) + 4] + [len(formatear(f["valores"][j])) for f in h["filas"][:200]])
-            numerica = all(es_numero(f["valores"][j]) or vacio(f["valores"][j]) for f in h["filas"])
-            self.tabla.column(f"c{j}", width=max(ANCHO_MIN_COL, min(ANCHO_MAX_COL, largo * 7)),
-                              minwidth=50, anchor="center" if numerica else "w", stretch=False)
-        self._filtrar()
+def fmt_numero(v):
+    if v is None or pd.isna(v):
+        return ""
+    return str(int(v)) if float(v).is_integer() else formatear(float(v))
 
-    def _filtrar(self):
-        if not self.hoja:
-            return
-        h, q = self.hoja, quitar_acentos(self.var_buscar.get().strip())
-        self.filas_visibles = [f for f in h["filas"]
-                               if not q or any(q in quitar_acentos(formatear(v)) for v in f["valores"])]
-        self._pintar_filas()
+def fmt_porcentaje(v):
+    if v is None or pd.isna(v):
+        return ""
+    return formatear(round(float(v) * 100, 2)) + " %"
 
-    def _pintar_filas(self):
-        self.tabla.delete(*self.tabla.get_children())
-        for k, f in enumerate(self.filas_visibles):
-            vals = [f["excel"]] + [formatear(f["valores"][j]) .replace("\n", " ") for j in self.cols_vis]
-            self.tabla.insert("", "end", iid=str(k), values=vals, tags=("par" if k % 2 == 0 else "impar",))
-        self._actualizar_estado()
+def estilo_tabla(df):
+    """Styler de pandas: formato por tipo de columna y realce de errores del Excel."""
+    formatos = {}
+    for col in df.columns:
+        if col == "Fila":
+            formatos[col] = fmt_numero
+        elif es_columna_porcentaje(col, df[col]):
+            formatos[col] = fmt_porcentaje
+        elif pd.api.types.is_numeric_dtype(df[col]):
+            formatos[col] = fmt_numero
+    numericas = [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c])]
+    texto = [c for c in df.columns if c not in numericas]
+    sty = (df.style
+             .format(formatos, na_rep="")
+             .hide(axis="index")
+             .set_table_attributes('class="tabla-excel"')
+             .set_properties(subset=numericas, **{"text-align": "right", "white-space": "nowrap"}))
+    if texto:
+        sty = sty.map(lambda v: "color:#B42318; font-style:italic; background:#FDECEC;"
+                      if isinstance(v, str) and v.strip() in ERRORES_EXCEL else "", subset=texto)
+    if "Fila" in df.columns:
+        sty = sty.set_properties(subset=["Fila"], **{"text-align": "center", "color": COLORES["texto_suave"],
+                                                     "font-weight": "600"})
+    return sty
 
-    def _actualizar_estado(self):
-        total = len(self.hoja["filas"])
-        texto = (f"  Hoja: {self.hoja['nombre']}   |   Filas mostradas: {len(self.filas_visibles)} de {total}"
-                 f"   |   Columnas: {len(self.cols_vis)}")
-        if self.col_sel is not None:
-            col = self.hoja["columnas"][self.col_sel]
-            texto += f"   |   Columna seleccionada: {col['letra']} · {col['nombre']}"
-        self.estado.config(text=texto + f"   |   Archivo: {os.path.basename(self.libro['ruta'])}")
-
-    # B.5 Interacción: seleccionar columna y ordenar ------------------------------
-    def _clic_tabla(self, evento):
-        if self.tabla.identify_region(evento.x, evento.y) != "cell":
-            return
-        iid, col_id = self.tabla.identify_row(evento.y), self.tabla.identify_column(evento.x)
-        if not iid:
-            return
-        n = int(col_id.replace("#", "")) - 1           # 0 = columna "Fila"
-        if n >= 1:
-            self.col_sel = self.cols_vis[n - 1]
-            self._actualizar_estado()
-
-    def _clic_encabezado(self, j):
-        self.col_sel = j
-        self._actualizar_estado()
-
-    def _ordenar(self):
-        if self.col_sel is None:
-            messagebox.showinfo("Ordenar", "Primero haga clic en el encabezado (o en una celda) de una columna.")
-            return
-        j = self.col_sel
-        clave = lambda f: (0, f["valores"][j]) if es_numero(f["valores"][j]) else \
-                          (1, quitar_acentos(formatear(f["valores"][j])) or "~")
-        self.filas_visibles.sort(key=clave, reverse=self.orden_desc)
-        self.orden_desc = not self.orden_desc
-        self._pintar_filas()
-
-    # B.6 Abrir otro archivo --------------------------------------------
-    def _abrir_otro(self):
-        ruta = filedialog.askopenfilename(title="Seleccionar Excel", initialdir=CARPETA,
-                                          filetypes=[("Excel", "*.xlsx *.xlsm")])
-        if not ruta:
-            return
-        try:
-            self.libro = cargar_libro(ruta)
-        except Exception as e:
-            messagebox.showerror("Error", f"No se pudo leer el archivo:\n{e}")
-            return
-        self.lbl_centro.config(text=self.libro["centro"])
-        self._llenar_lista_hojas()
+def mostrar_tabla(hoja):
+    c1, c2, c3 = st.columns([3, 2, 1.3])
+    buscar = c1.text_input("Buscar en la tabla", key=f"buscar_{hoja['nombre']}", placeholder="Escriba un texto…")
+    ocultar = c3.checkbox("Ocultar columnas vacías", value=True, key=f"ocultar_{hoja['nombre']}")
+    df = tabla_hoja(hoja, ocultar)
+    total = len(df)
+    orden = c2.selectbox("Ordenar por", ["Fila (orden del Excel)"] + list(df.columns[1:]),
+                         key=f"orden_{hoja['nombre']}")
+    descendente = c3.checkbox("Descendente", key=f"desc_{hoja['nombre']}")
+    if buscar.strip():
+        q = quitar_acentos(buscar.strip())
+        mascara = df.apply(lambda fila: any(q in quitar_acentos(fmt_numero(v) if isinstance(v, float) else v)
+                                            for v in fila), axis=1)
+        df = df[mascara] if len(df) else df
+    col_orden = "Fila" if orden.startswith("Fila (") else orden
+    if col_orden in df.columns and len(df):
+        clave = None if pd.api.types.is_numeric_dtype(df[col_orden]) else \
+            (lambda s: s.map(lambda v: quitar_acentos(v) if v else "￿"))
+        df = df.sort_values(col_orden, ascending=not descendente, key=clave, na_position="last")
+    st.markdown(f"<div class='tabla-contenedor'>{estilo_tabla(df).to_html()}</div>", unsafe_allow_html=True)
+    st.caption(f"Filas mostradas: {len(df)} de {total}  ·  Columnas: {len(df.columns) - 1}  ·  "
+               f"En celular, deslice la tabla hacia los lados para ver más columnas.")
 
 
 # =====================================================================
 # PARTE C · EJECUCIÓN
 # =====================================================================
-libro = cargar_libro(ARCHIVO_EXCEL)
-print(libro["centro"])
-print(f"Archivo: {os.path.basename(ARCHIVO_EXCEL)}  |  Hojas leídas: {len(libro['hojas'])}  |  "
-      f"Indicadores descritos: {len(libro['indicadores'])}\n")
-print(f"{'Hoja':<42}{'Encabezado':>11}{'Filas':>7}{'Columnas':>10}")
-print("-" * 70)
-for nombre, h in libro["hojas"].items():
-    print(f"{nombre:<42}{'fila ' + str(h['fila_encabezado']):>11}{len(h['filas']):>7}{len(h['columnas']):>10}")
+def main():
+    st.set_page_config(page_title="Ejercitación modelada y autónoma: Autoevaluación", page_icon="📊",
+                       layout="wide", initial_sidebar_state="auto")   # en celular la barra lateral empieza cerrada
+    aplicar_estilos()
+    st.markdown("<div class='cabecera'>Ejercitación modelada y autónoma: Autoevaluación"
+                "<span>Diagnóstico de directores · Visualizador de datos</span></div>", unsafe_allow_html=True)
+    if not pedir_inicio_sesion():           # paso 1: cuenta de Google
+        return
+    libro = elegir_archivo()                # paso 2: archivo .xlsx o link de Drive
+    if not libro:
+        return
+    if libro["centro"]:
+        st.markdown(f"<div class='centro'>{esc(libro['centro'])}</div>", unsafe_allow_html=True)
+    nombre = elegir_hoja(libro)
+    hoja = libro["hojas"][nombre]
+    mostrar_ficha(libro, hoja)
+    mostrar_tabla(hoja)
 
-app = VisorExcel(libro)
-if CERRAR_AUTOMATICO_MS:
-    app.after(CERRAR_AUTOMATICO_MS, app.destroy)
-app.mainloop()
+main()
