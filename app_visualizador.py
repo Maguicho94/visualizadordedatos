@@ -10,7 +10,7 @@
 # =====================================================================
 # PARTE 0 · CONFIGURACIÓN
 # =====================================================================
-import os, re, io, html, unicodedata, datetime as dt
+import os, re, io, html, hmac, hashlib, unicodedata, datetime as dt
 import openpyxl
 import pandas as pd
 import requests
@@ -499,6 +499,12 @@ def login_configurado():
     except Exception:
         return False
 
+def cerrar_sesion():
+    """Cierra la sesión de Google y olvida la contraseña y el archivo de esta sesión."""
+    for clave in ("acceso_ok", "intentos_contrasena", "libro"):
+        st.session_state.pop(clave, None)
+    st.logout()
+
 def pedir_inicio_sesion():
     """Paso 1: exige entrar con una cuenta de Google. Devuelve True si el usuario ya inició sesión."""
     if not login_configurado():
@@ -508,11 +514,50 @@ def pedir_inicio_sesion():
     if st.user.get("is_logged_in", False):
         st.sidebar.markdown(f"<div class='usuario'>👤 {esc(st.user.get('name', ''))}<br>"
                             f"<span>{esc(st.user.get('email', ''))}</span></div>", unsafe_allow_html=True)
-        st.sidebar.button("Cerrar sesión", on_click=st.logout, use_container_width=True)
+        st.sidebar.button("Cerrar sesión", on_click=cerrar_sesion, use_container_width=True)
         return True
     st.markdown("<div class='paso'><b>Paso 1 · Iniciar sesión</b>"
                 "Ingrese con su cuenta de Gmail (Google) para continuar.</div>", unsafe_allow_html=True)
     st.button("Iniciar sesión con Google", on_click=st.login, type="primary", icon=":material/login:")
+    return False
+
+# Contraseña de acceso: el código NO contiene la contraseña ni su huella. La huella SHA-256 se guarda
+# solo en los Secrets de la app (línea  contrasena_sha256 = "..."  ANTES de la sección [auth]).
+INTENTOS_MAXIMOS = 5
+
+def huella_contrasena():
+    """Huella SHA-256 guardada en Secrets, o "" si no está configurada."""
+    try:
+        return str(st.secrets.get("contrasena_sha256", "")).strip().lower()
+    except Exception:
+        return ""
+
+def pedir_contrasena():
+    """Paso 2: contraseña de acceso. Devuelve True si ya se ingresó correctamente en esta sesión."""
+    if st.session_state.get("acceso_ok"):
+        return True
+    if not huella_contrasena():                         # sin contraseña configurada nadie entra
+        st.error("La contraseña de acceso aún no está configurada. Agregue la línea contrasena_sha256 "
+                 "en los *Secrets* de la app (vea el archivo `secrets_ejemplo.toml`).")
+        return False
+    st.markdown("<div class='paso'><b>Paso 2 · Contraseña de acceso</b>"
+                "Ingrese la contraseña para acceder al visualizador.</div>", unsafe_allow_html=True)
+    intentos = st.session_state.get("intentos_contrasena", 0)
+    if intentos >= INTENTOS_MAXIMOS:
+        st.error("Se superó el número de intentos. Cierre sesión y vuelva a intentarlo más tarde.")
+        return False
+    with st.form("form_contrasena", clear_on_submit=True):
+        clave = st.text_input("Contraseña", type="password")
+        enviar = st.form_submit_button("Ingresar", type="primary")
+    if enviar:
+        huella = hashlib.sha256(clave.encode("utf-8")).hexdigest()
+        if hmac.compare_digest(huella, huella_contrasena()):
+            st.session_state["acceso_ok"] = True
+            st.session_state.pop("intentos_contrasena", None)
+            st.rerun()
+        st.session_state["intentos_contrasena"] = intentos + 1
+        restantes = INTENTOS_MAXIMOS - intentos - 1
+        st.error("Contraseña incorrecta." + (f" Le quedan {restantes} intento(s)." if restantes else ""))
     return False
 
 def elegir_archivo():
@@ -526,7 +571,7 @@ def elegir_archivo():
             del st.session_state["libro"]
             st.rerun()
         return libro
-    st.markdown("<div class='paso'><b>Paso 2 · Archivo de datos</b>"
+    st.markdown("<div class='paso'><b>Paso 3 · Archivo de datos</b>"
                 "Suba el archivo Excel (.xlsx) o escriba el link del archivo en Google Drive.</div>",
                 unsafe_allow_html=True)
     opciones = ["Subir archivo", "Link de Google Drive"]
@@ -925,7 +970,9 @@ def main():
                 "<span>Diagnóstico de directores · Visualizador de datos</span></div>", unsafe_allow_html=True)
     if not pedir_inicio_sesion():           # paso 1: cuenta de Google
         return
-    libro = elegir_archivo()                # paso 2: archivo .xlsx o link de Drive
+    if not pedir_contrasena():              # paso 2: contraseña de acceso
+        return
+    libro = elegir_archivo()                # paso 3: archivo .xlsx o link de Drive
     if not libro:
         return
     if libro["centro"]:
