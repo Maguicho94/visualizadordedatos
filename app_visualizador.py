@@ -285,6 +285,20 @@ def celdas_de_rango(rango):
         celdas += [(f, c) for f in range(f1, f2 + 1) for c in range(c1, c2 + 1)]
     return celdas
 
+def texto_valor(v, formato, sufijo):
+    """Valor de una tarjeta en texto (porcentaje si formato == "fraccion", sufijo para números)."""
+    if es_numero(v) and formato == "fraccion":
+        return formatear(round(v * 100, 2)) + "%"
+    t = formatear(v)
+    return t + sufijo if t and es_numero(v) else t
+
+def formato_dato(conf, celda):
+    """(formato, sufijo) que corresponde a una celda de DATOS_INTERES."""
+    for tj in conf.get("tarjetas", []):
+        if (tj.get("celda") or "").upper() == celda:
+            return tj.get("formato"), tj.get("sufijo", "")
+    return conf.get("formato"), conf.get("sufijo", "")
+
 def leer_datos_interes(hoja):
     """Lista de (título, valor en texto, dirección de la celda, descripción) según DATOS_INTERES."""
     conf = DATOS_INTERES.get(hoja["nombre"])
@@ -293,11 +307,6 @@ def leer_datos_interes(hoja):
     grid, datos = hoja["grid"], []
     def valor(f, c):
         return grid[f - 1][c - 1] if f <= len(grid) and c <= len(grid[0]) else None
-    def texto_valor(v, formato, sufijo):
-        if es_numero(v) and formato == "fraccion":
-            return formatear(round(v * 100, 2)) + "%"
-        t = formatear(v)
-        return t + sufijo if t and es_numero(v) else t
     if "tarjetas" in conf:                              # modo tarjetas: títulos escritos a mano
         for tj in conf["tarjetas"]:
             if tj.get("celda"):
@@ -345,6 +354,65 @@ def cargar_libro(contenido, nombre_archivo):
     desc = buscar_hoja_descripcion(hojas)
     return {"ruta": nombre_archivo, "hojas": hojas, "centro": nombre_centro(hojas, desc),
             "indicadores": leer_indicadores(desc)}
+
+# A.6b Verificación con el consolidado (todas las escuelas en un solo Excel) ---------
+# El archivo de cada CE es el consolidado filtrado: mismas hojas y columnas. En cada hoja se ubica
+# la fila del CE (por su código) en ambos archivos y cada celda de interés se busca en el consolidado
+# con el mismo desplazamiento respecto de esa fila. El consolidado NO se guarda en el código:
+# se toma de Secrets (consolidado_drive o consolidado_ruta) o se sube en la barra lateral.
+@st.cache_data(show_spinner="Leyendo el consolidado…", ttl=3600, max_entries=2)
+def leer_consolidado(contenido):
+    """{hoja: [filas]} solo de las hojas con datos de interés (los anexos grandes no se leen)."""
+    wb = openpyxl.load_workbook(io.BytesIO(contenido), data_only=True, read_only=True)
+    hojas = {n: [list(f) for f in wb[n].iter_rows(values_only=True)] for n in DATOS_INTERES if n in wb.sheetnames}
+    wb.close()
+    return hojas
+
+def codigo_ce(libro):
+    m = re.search(r"\d{3,}", libro.get("centro", ""))
+    return m.group(0) if m else ""
+
+def es_codigo(v, codigo):
+    return not vacio(v) and formatear(v).replace(" ", "").split(".")[0] == codigo
+
+def valores_iguales(a, b):
+    if vacio(a) and vacio(b):
+        return True
+    if es_numero(a) and es_numero(b):
+        return abs(a - b) <= 1e-6 * max(1, abs(a), abs(b))
+    return quitar_acentos(formatear(a)).strip() == quitar_acentos(formatear(b)).strip()
+
+def verificar_con_consolidado(libro, consolidado):
+    """Compara cada dato de interés del archivo cargado con el consolidado.
+    Devuelve {"codigo", "filas": [(hoja, título, celda, valor archivo, valor consolidado, estado)],
+    "por_celda": {(hoja, celda): (estado, valor consolidado)}}. estado: ok | dif | no_encontrado."""
+    codigo = codigo_ce(libro)
+    filas, por_celda = [], {}
+    for nombre, conf in DATOS_INTERES.items():
+        hoja = libro["hojas"].get(nombre)
+        if not hoja:
+            continue
+        grid = hoja["grid"]
+        pos = next(((r, c) for r, f in enumerate(grid) for c, v in enumerate(f) if es_codigo(v, codigo)), None)
+        tabla = consolidado.get(nombre)
+        fila_con = None
+        if pos and tabla:
+            fila_con = next((i for i, f in enumerate(tabla) if pos[1] < len(f) and es_codigo(f[pos[1]], codigo)), None)
+        for titulo, texto, celda, _ in leer_datos_interes(hoja):
+            if not celda:
+                continue                                 # tarjeta «por completar»: no hay celda que comparar
+            (f, c), = celdas_de_rango(celda)
+            if fila_con is None:
+                estado, texto_con = "no_encontrado", ("hoja no encontrada" if not tabla else "CE no encontrado")
+            else:
+                vi = grid[f - 1][c - 1] if f <= len(grid) and c <= len(grid[0]) else None
+                fr = fila_con + (f - 1 - pos[0])
+                vc = tabla[fr][c - 1] if 0 <= fr < len(tabla) and c - 1 < len(tabla[fr]) else None
+                estado = "ok" if valores_iguales(vi, vc) else "dif"
+                texto_con = texto_valor(vc, *formato_dato(conf, celda)) or "—"
+            filas.append((nombre, titulo, celda, texto, texto_con, estado))
+            por_celda[(nombre, celda)] = (estado, texto_con)
+    return {"codigo": codigo, "filas": filas, "por_celda": por_celda}
 
 # A.7 Descarga desde Google Drive -----------------------------------------
 def id_de_drive(link):
@@ -438,6 +506,14 @@ def aplicar_estilos():
                                min-width:44px; }}
       .tabla-excel tbody td:first-child {{ background:#EEF3F9 !important; }}
       .tabla-excel thead th:first-child {{ z-index:3; }}
+
+      /* Verificación con el consolidado */
+      .tarjeta .verif {{ font-size:0.68rem; font-weight:700; margin-top:3px; }}
+      .tarjeta .verif.ok {{ color:#375623; }}
+      .tarjeta .verif.dif {{ color:#B42318; }}
+      .tarjeta .verif.nd {{ color:{c['texto_suave']}; font-weight:400; }}
+      .tabla-verif tbody tr.dif td {{ background:#FDECEC !important; color:#B42318; font-weight:600; }}
+      .tabla-verif tbody tr.no_encontrado td {{ color:{c['texto_suave']}; font-style:italic; }}
 
       /* Comparación de horarios (C4.2) */
       .horario-titulo {{ color:{c['primario']}; font-weight:700; font-size:0.95rem; margin:4px 0; }}
@@ -619,7 +695,7 @@ def elegir_hoja(libro):
     return st.session_state["hoja_lateral"]
 
 # B.3 Ficha del indicador ----------------------------------------------------
-def mostrar_ficha(libro, hoja):
+def mostrar_ficha(libro, hoja, verif=None):
     cod = codigo_de_hoja(hoja["nombre"])
     ind = libro["indicadores"].get(cod) if cod else None
     if not ind:
@@ -627,7 +703,7 @@ def mostrar_ficha(libro, hoja):
                     f"<p class='ind-info'>{esc(' · '.join(hoja['notas'][:2]) or 'Hoja de datos')}</p>",
                     unsafe_allow_html=True)
         if hoja["nombre"] in DATOS_INTERES:
-            mostrar_datos_interes(hoja)
+            mostrar_datos_interes(hoja, verif)
         return
     def campo(prueba):
         return formatear(next((v for k, v in ind.items() if prueba(quitar_acentos(k))), ""))
@@ -652,9 +728,20 @@ def mostrar_ficha(libro, hoja):
     if niveles:
         st.markdown(f"<div class='rubrica'>{niveles}</div>", unsafe_allow_html=True)
 
-    mostrar_datos_interes(hoja)
+    mostrar_datos_interes(hoja, verif)
 
-def mostrar_datos_interes(hoja):
+def marca_verificacion(verif, hoja, celda):
+    """Línea bajo la tarjeta con el resultado de la verificación contra el consolidado."""
+    if not verif or (hoja, celda) not in verif["por_celda"]:
+        return ""
+    estado, texto_con = verif["por_celda"][(hoja, celda)]
+    if estado == "ok":
+        return "<div class='verif ok'>✔ coincide con el consolidado</div>"
+    if estado == "dif":
+        return f"<div class='verif dif'>✖ consolidado: {esc(texto_con)}</div>"
+    return f"<div class='verif nd'>consolidado: {esc(texto_con)}</div>"
+
+def mostrar_datos_interes(hoja, verif=None):
     st.markdown("<div class='interes-titulo'>Datos de interés para autoevaluación</div>", unsafe_allow_html=True)
     datos = leer_datos_interes(hoja)
     if not datos:
@@ -664,9 +751,76 @@ def mostrar_datos_interes(hoja):
     tarjetas = "".join(
         f"<div class='tarjeta'><div class='t'>{esc(t)}</div>"
         + (f"<div class='d'>{esc(d)}</div>" if d else "")
-        + f"<div class='v{' largo' if len(v) > 14 else ''}'>{esc(v)}</div><div class='c'>{'celda ' + esc(c) if c else 'dato por completar'}</div></div>"
+        + f"<div class='v{' largo' if len(v) > 14 else ''}'>{esc(v)}</div><div class='c'>{'celda ' + esc(c) if c else 'dato por completar'}</div>"
+        + marca_verificacion(verif, hoja["nombre"], c) + "</div>"
         for t, v, c, d in datos)
     st.markdown(f"<div class='tarjetas'>{tarjetas}</div>", unsafe_allow_html=True)
+
+# B.3b Consolidado de corroboración ------------------------------------------
+def leer_secreto(clave):
+    try:
+        return str(st.secrets.get(clave, "")).strip()
+    except Exception:
+        return ""
+
+def obtener_consolidado():
+    """Consolidado desde Secrets (consolidado_drive = link de Drive, o consolidado_ruta = archivo local)
+    o, si no está configurado, subido en la barra lateral. Devuelve {hoja: filas} o None."""
+    st.sidebar.header("Consolidado de corroboración")
+    link, ruta = leer_secreto("consolidado_drive"), leer_secreto("consolidado_ruta")
+    if ruta and not os.path.isabs(ruta):
+        ruta = os.path.join(CARPETA, ruta)
+    try:
+        if link:
+            consolidado = leer_consolidado(descargar_de_drive(link))
+            st.sidebar.caption("✔ Cargado desde Google Drive (configurado en Secrets).")
+            return consolidado
+        if ruta and os.path.exists(ruta):
+            with open(ruta, "rb") as f:
+                consolidado = leer_consolidado(f.read())
+            st.sidebar.caption("✔ Cargado desde archivo local (configurado en Secrets).")
+            return consolidado
+    except Exception as e:
+        st.sidebar.error(f"No se pudo leer el consolidado: {e}")
+        return None
+    subido = st.sidebar.file_uploader("Subir consolidado (.xlsx)", type=["xlsx"], key="consolidado_subido",
+                                      help="Excel con todos los CE (p. ej. «Consolidado Autoevaluación CE»).")
+    if not subido:
+        st.sidebar.caption("Suba el consolidado para verificar los datos de interés.")
+        return None
+    try:
+        return leer_consolidado(subido.getvalue())
+    except Exception as e:
+        st.sidebar.error(f"No se pudo leer el consolidado: {e}")
+        return None
+
+def mostrar_verificacion(verif):
+    """Resumen de la verificación de los datos de interés contra el consolidado."""
+    filas = verif["filas"]
+    ok = sum(1 for f in filas if f[5] == "ok")
+    dif = sum(1 for f in filas if f[5] == "dif")
+    nd = len(filas) - ok - dif
+    if not filas or nd == len(filas):
+        etiqueta = f"⚠️ Verificación con el consolidado: el CE {verif['codigo'] or '(sin código)'} no aparece en el consolidado"
+    elif dif or nd:
+        etiqueta = (f"⚠️ Verificación con el consolidado: {ok} de {len(filas)} datos coinciden"
+                    + (f" · {dif} diferentes" if dif else "") + (f" · {nd} no encontrados" if nd else ""))
+    else:
+        etiqueta = f"✅ Verificación con el consolidado: los {len(filas)} datos de interés coinciden"
+    with st.expander(etiqueta, expanded=bool(dif)):
+        solo_dif = st.checkbox("Mostrar solo diferencias", value=bool(dif), key="verif_solo_dif")
+        nombre_estado = {"ok": "✅ Coincide", "dif": "❌ Diferente", "no_encontrado": "— No encontrado"}
+        cuerpo = "".join(
+            f"<tr class='{e}'><td>{esc(h)}</td><td>{esc(t)}</td><td>{esc(c)}</td><td>{esc(va)}</td>"
+            f"<td>{esc(vc)}</td><td>{nombre_estado[e]}</td></tr>"
+            for h, t, c, va, vc, e in filas if not solo_dif or e != "ok")
+        if not cuerpo:
+            st.caption("No hay diferencias.")
+            return
+        st.markdown("<div class='tabla-contenedor'><table class='tabla-excel tabla-verif'><thead><tr>"
+                    "<th>Hoja</th><th>Dato de interés</th><th>Celda</th><th>Archivo cargado</th>"
+                    f"<th>Consolidado</th><th>Estado</th></tr></thead><tbody>{cuerpo}</tbody></table></div>",
+                    unsafe_allow_html=True)
 
 # B.4 Tabla de datos (formato con pandas Styler) ------------------------------
 ERRORES_EXCEL = {"#DIV/0!", "#REF!", "#N/A", "#VALUE!", "#NAME?", "#NUM!", "#NULL!"}
@@ -977,9 +1131,13 @@ def main():
         return
     if libro["centro"]:
         st.markdown(f"<div class='centro'>{esc(libro['centro'])}</div>", unsafe_allow_html=True)
+    consolidado = obtener_consolidado()     # verificación de datos de interés (opcional)
+    verif = verificar_con_consolidado(libro, consolidado) if consolidado else None
+    if verif:
+        mostrar_verificacion(verif)
     nombre = elegir_hoja(libro)
     hoja = libro["hojas"][nombre]
-    mostrar_ficha(libro, hoja)
+    mostrar_ficha(libro, hoja, verif)
     if codigo_de_hoja(nombre) == CODIGO_HOJA_HORARIOS:   # C4.2: contraste de horarios antes de la tabla
         mostrar_comparacion_horarios()
     mostrar_tabla(hoja)
