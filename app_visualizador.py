@@ -439,6 +439,26 @@ def aplicar_estilos():
       .tabla-excel tbody td:first-child {{ background:#EEF3F9 !important; }}
       .tabla-excel thead th:first-child {{ z-index:3; }}
 
+      /* Comparación de horarios (C4.2) */
+      .horario-titulo {{ color:{c['primario']}; font-weight:700; font-size:0.95rem; margin:4px 0; }}
+      .horario-cont {{ overflow-x:auto; margin-bottom:6px; }}
+      .horario {{ border-collapse:collapse; width:100%; font-size:0.78rem; color:{c['texto']}; }}
+      .horario th {{ background:{c['primario']}; color:white; padding:5px 6px; text-align:center; }}
+      .horario td {{ border:1px solid #D5DEE8; padding:4px 6px; text-align:center; vertical-align:middle; }}
+      .horario td.hora {{ background:#EEF3F9; color:{c['texto_suave']}; font-weight:600; white-space:nowrap; }}
+      .horario td.clave {{ font-weight:700; white-space:nowrap; }}
+      .horario td.otra {{ color:#9AA6B2; font-size:0.72rem; }}
+      .horario td.dif {{ background:#FDECEC; color:#B42318; font-weight:700; outline:2px solid #B42318;
+                         outline-offset:-2px; }}
+      .periodos {{ font-size:0.82rem; color:{c['texto_suave']}; margin:2px 0 6px; }}
+      .veredicto {{ border-radius:6px; padding:8px 12px; font-size:0.9rem; margin:4px 0; }}
+      .veredicto.bien {{ background:#E2EFDA; color:#375623; }}
+      .veredicto.mal {{ background:#FDECEC; color:#B42318; }}
+      .veredicto ul {{ margin:4px 0 0 0; }}
+      .horario-total {{ background:{c['primario']}; color:white; border-radius:8px; padding:12px 16px;
+                        font-size:1.05rem; margin:12px 0 18px; }}
+      .horario-total span {{ font-size:0.85rem; color:{c['primario_claro']}; }}
+
       /* Selector de hoja para celular: oculto en pantallas grandes (allí está la lista lateral) */
       .st-key-nav_movil {{ display:none; }}
 
@@ -687,6 +707,200 @@ def mostrar_tabla(hoja):
     st.caption(f"Filas mostradas: {len(df)} de {total}  ·  Columnas: {len(df.columns) - 1}  ·  "
                f"En celular, deslice la tabla hacia los lados para ver más columnas.")
 
+# B.5 Comparación de horarios Director vs TGE (solo hoja C4.2) ---------------
+# Cada Excel de horarios trae una hoja por grado/sección con columnas HORA, LUNES … VIERNES.
+# Solo se contrastan las asignaturas clave; las demás se muestran en gris y no cuentan como diferencia.
+CODIGO_HOJA_HORARIOS = "C4.2"
+ASIGNATURAS_CLAVE = ["MATEMATICA", "LENGUAJE", "RE-MATEMATICA", "RE-LENGUAJE"]
+DIAS_HORARIO = ["LUNES", "MARTES", "MIERCOLES", "JUEVES", "VIERNES"]
+NOMBRE_DIA = {"LUNES": "Lunes", "MARTES": "Martes", "MIERCOLES": "Miércoles", "JUEVES": "Jueves", "VIERNES": "Viernes"}
+COLOR_ASIGNATURA = {"MATEMATICA": "#BDD7EE", "RE-MATEMATICA": "#DDEBF7",
+                    "LENGUAJE": "#C6E0B4", "RE-LENGUAJE": "#E2EFDA"}
+
+def normalizar_asignatura(v):
+    """' Re - Matemática ' -> 'RE-MATEMATICA' (sin acentos, mayúsculas, guion sin espacios)."""
+    t = " ".join(quitar_acentos(formatear(v)).upper().split())
+    return re.sub(r"\s*-\s*", "-", t)
+
+def asignatura_clave(v):
+    t = normalizar_asignatura(v)
+    return t if t in ASIGNATURAS_CLAVE else ""
+
+def normalizar_hora(v):
+    return re.sub(r"[\s.]", "", formatear(v).lower())
+
+@st.cache_data(show_spinner="Leyendo horarios…")
+def leer_horarios(contenido):
+    """{nombre de hoja: {"titulo", "filas": [{"hora", "dias": {DIA: texto}}]}} de un Excel de horarios."""
+    wb = openpyxl.load_workbook(io.BytesIO(contenido), data_only=True)
+    secciones = {}
+    for ws in wb.worksheets:
+        _, grid, _ = leer_cuadricula(ws, ws)            # celdas combinadas (p. ej. RECREO) rellenadas
+        encabezado = None
+        for i, fila in enumerate(grid[:30]):
+            norm = [normalizar_asignatura(v) for v in fila]
+            if "HORA" in norm and sum(d in norm for d in DIAS_HORARIO) >= 3:
+                encabezado = (i, norm.index("HORA"), {d: norm.index(d) for d in DIAS_HORARIO if d in norm})
+                break
+        if not encabezado:
+            continue
+        i_enc, c_hora, c_dias = encabezado
+        titulo = next((formatear(v) for fila in grid[:i_enc] for v in fila
+                       if "grado" in quitar_acentos(formatear(v))), ws.title)
+        filas, vacias = [], 0
+        for fila in grid[i_enc + 1:]:
+            if all(vacio(v) for v in fila):
+                vacias += 1
+                if vacias >= 3:
+                    break
+                continue
+            vacias = 0
+            filas.append({"hora": formatear(fila[c_hora]),
+                          "dias": {d: formatear(fila[c]) for d, c in c_dias.items()}})
+        secciones[ws.title] = {"titulo": titulo, "filas": filas}
+    return secciones
+
+def comparar_seccion(dir_, tge):
+    """Une las filas por hora y devuelve (filas unidas, diferencias).
+    filas unidas: [(hora, {DIA: (texto_director, texto_tge, hay_diferencia)})]."""
+    por_hora_d = {normalizar_hora(f["hora"]): f for f in dir_["filas"]}
+    por_hora_t = {normalizar_hora(f["hora"]): f for f in tge["filas"]}
+    orden = list(dict.fromkeys([normalizar_hora(f["hora"]) for f in dir_["filas"]] +
+                               [normalizar_hora(f["hora"]) for f in tge["filas"]]))
+    filas, diferencias = [], []
+    for h in orden:
+        fd, ft = por_hora_d.get(h), por_hora_t.get(h)
+        hora = (fd or ft)["hora"]
+        celdas = {}
+        for d in DIAS_HORARIO:
+            vd = fd["dias"].get(d, "") if fd else ""
+            vt = ft["dias"].get(d, "") if ft else ""
+            distinto = asignatura_clave(vd) != asignatura_clave(vt)
+            celdas[d] = (vd, vt, distinto)
+            if distinto:
+                diferencias.append((NOMBRE_DIA[d], hora, vd, vt))
+        filas.append((hora, celdas))
+    return filas, diferencias
+
+def describir(v):
+    clave = asignatura_clave(v)
+    if clave:
+        return clave
+    return f"otra asignatura ({v.strip()})" if v.strip() else "sin clase"
+
+def conteo_clave(seccion):
+    cuenta = {a: 0 for a in ASIGNATURAS_CLAVE}
+    for f in seccion["filas"]:
+        for v in f["dias"].values():
+            if asignatura_clave(v):
+                cuenta[asignatura_clave(v)] += 1
+    return cuenta
+
+def html_horario(filas, lado):
+    """Tabla HTML de un lado (0 = Director, 1 = TGE) con asignaturas clave en color y diferencias en rojo."""
+    cab = "".join(f"<th>{NOMBRE_DIA[d]}</th>" for d in DIAS_HORARIO)
+    cuerpo = ""
+    for hora, celdas in filas:
+        tds = ""
+        for d in DIAS_HORARIO:
+            texto, distinto = celdas[d][lado], celdas[d][2]
+            clave = asignatura_clave(texto)
+            clases = ("clave" if clave else "otra") + (" dif" if distinto else "")
+            fondo = f" style='background:{COLOR_ASIGNATURA[clave]}'" if clave and not distinto else ""
+            tds += f"<td class='{clases}'{fondo}>{esc(texto.strip())}</td>"
+        cuerpo += f"<tr><td class='hora'>{esc(hora)}</td>{tds}</tr>"
+    return f"<div class='horario-cont'><table class='horario'><thead><tr><th>Hora</th>{cab}</tr></thead>" \
+           f"<tbody>{cuerpo}</tbody></table></div>"
+
+def link_horario(etiqueta, clave, ayuda):
+    """Campo de link que conserva su valor al cambiar de hoja."""
+    valor = st.text_input(etiqueta, value=st.session_state.get(clave, ""), help=ayuda,
+                          placeholder="https://drive.google.com/file/d/…")
+    st.session_state[clave] = valor
+    return valor.strip()
+
+def mostrar_comparacion_horarios():
+    st.markdown("<div class='interes-titulo'>Comparación de horarios: Director vs TGE</div>"
+                "<div class='paso'>Pegue los links de Google Drive de los dos archivos de horarios "
+                "(compartidos como «Cualquier persona con el enlace»). Se contrastan por grado "
+                "las asignaturas <b style='display:inline'>MATEMATICA, LENGUAJE, RE-MATEMATICA y RE-LENGUAJE</b>; "
+                "las demás se muestran en gris y no se comparan.</div>", unsafe_allow_html=True)
+    c1, c2 = st.columns(2)
+    with c1:
+        link_d = link_horario("1. Horarios proporcionados por el Director", "_link_horario_director",
+                              "Excel con una hoja por grado/sección (HORA, LUNES … VIERNES).")
+    with c2:
+        link_t = link_horario("2. Horarios validados por el TGE", "_link_horario_tge",
+                              "Excel con una hoja por grado/sección (HORA, LUNES … VIERNES).")
+    if not (link_d and link_t):
+        st.caption("Cuando estén los dos links se mostrará la comparación.")
+        return
+    try:
+        hor_d = leer_horarios(descargar_de_drive(link_d))
+    except Exception as e:
+        st.error(f"Horarios del Director: {e}")
+        return
+    try:
+        hor_t = leer_horarios(descargar_de_drive(link_t))
+    except Exception as e:
+        st.error(f"Horarios del TGE: {e}")
+        return
+    if not hor_d or not hor_t:
+        st.error("No se encontraron hojas con encabezado HORA, LUNES … VIERNES en "
+                 + ("el archivo del Director." if not hor_d else "el archivo del TGE."))
+        return
+
+    titulos_t = {quitar_acentos(s["titulo"]): n for n, s in hor_t.items()}
+    pares, usadas_t = [], set()
+    for nombre, sec_d in hor_d.items():
+        n_t = nombre if nombre in hor_t else titulos_t.get(quitar_acentos(sec_d["titulo"]))
+        pares.append((nombre, sec_d, hor_t.get(n_t) if n_t else None))
+        if n_t:
+            usadas_t.add(n_t)
+    pares += [(n, None, s) for n, s in hor_t.items() if n not in usadas_t]
+
+    con_contraste = []
+    for nombre, sec_d, sec_t in pares:
+        titulo = (sec_d or sec_t)["titulo"]
+        if not sec_d or not sec_t:
+            falta = "del Director" if not sec_d else "del TGE"
+            con_contraste.append(titulo)
+            with st.expander(f"⚠️ {titulo} (hoja {nombre}) — falta en el archivo {falta}", expanded=True):
+                st.markdown(f"<div class='veredicto mal'>Esta sección no aparece en el archivo {falta}; "
+                            f"no se puede contrastar.</div>", unsafe_allow_html=True)
+            continue
+        filas, difs = comparar_seccion(sec_d, sec_t)
+        if difs:
+            con_contraste.append(titulo)
+        icono = "⚠️" if difs else "✅"
+        resumen = f"{len(difs)} diferencia{'s' if len(difs) != 1 else ''}" if difs else "sin diferencias"
+        with st.expander(f"{icono} {titulo} (hoja {nombre}) — {resumen}", expanded=bool(difs)):
+            col_d, col_t = st.columns(2)
+            col_d.markdown(f"<div class='horario-titulo'>Propuesta del Director</div>{html_horario(filas, 0)}",
+                           unsafe_allow_html=True)
+            col_t.markdown(f"<div class='horario-titulo'>Validado por el TGE</div>{html_horario(filas, 1)}",
+                           unsafe_allow_html=True)
+            cd, ct = conteo_clave(sec_d), conteo_clave(sec_t)
+            periodos = " · ".join(
+                (f"<b style='color:#B42318'>{a}: Director {cd[a]} / TGE {ct[a]}</b>" if cd[a] != ct[a]
+                 else f"{a}: {cd[a]}") for a in ASIGNATURAS_CLAVE)
+            st.markdown(f"<div class='periodos'>Períodos por semana — {periodos}</div>", unsafe_allow_html=True)
+            if not difs:
+                st.markdown("<div class='veredicto bien'>✅ Similitud: el horario del Director y el validado por "
+                            "el TGE coinciden en MATEMATICA, LENGUAJE, RE-MATEMATICA y RE-LENGUAJE.</div>",
+                            unsafe_allow_html=True)
+            else:
+                lista = "".join(f"<li><b>{esc(dia)} {esc(hora)}:</b> Director → {esc(describir(vd))}; "
+                                f"TGE → {esc(describir(vt))}</li>" for dia, hora, vd, vt in difs)
+                st.markdown(f"<div class='veredicto mal'>⚠️ Diferencias entre la propuesta del Director y lo "
+                            f"validado por el TGE:<ul>{lista}</ul></div>", unsafe_allow_html=True)
+
+    total = len(pares)
+    st.markdown(f"<div class='horario-total'>Secciones con contrastes entre el Director y el TGE: "
+                f"<b>{len(con_contraste)} de {total}</b>"
+                + (f"<br><span>{esc(', '.join(con_contraste))}</span>" if con_contraste else
+                   "<br><span>Todas las secciones coinciden.</span>") + "</div>", unsafe_allow_html=True)
+
 
 # =====================================================================
 # PARTE C · EJECUCIÓN
@@ -707,6 +921,8 @@ def main():
     nombre = elegir_hoja(libro)
     hoja = libro["hojas"][nombre]
     mostrar_ficha(libro, hoja)
+    if codigo_de_hoja(nombre) == CODIGO_HOJA_HORARIOS:   # C4.2: contraste de horarios antes de la tabla
+        mostrar_comparacion_horarios()
     mostrar_tabla(hoja)
 
 main()
