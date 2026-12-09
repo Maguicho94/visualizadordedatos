@@ -458,6 +458,8 @@ def aplicar_estilos():
       .horario-total {{ background:{c['primario']}; color:white; border-radius:8px; padding:12px 16px;
                         font-size:1.05rem; margin:12px 0 18px; }}
       .horario-total span {{ font-size:0.85rem; color:{c['primario_claro']}; }}
+      .horario-interes {{ font-weight:700; font-size:0.95rem; margin:12px 0 6px; }}
+      .horario-total .tarjetas {{ margin-bottom:0; }}
 
       /* Selector de hoja para celular: oculto en pantallas grandes (allí está la lista lateral) */
       .st-key-nav_movil {{ display:none; }}
@@ -895,11 +897,21 @@ def mostrar_comparacion_horarios():
                 st.markdown(f"<div class='veredicto mal'>⚠️ Diferencias entre la propuesta del Director y lo "
                             f"validado por el TGE:<ul>{lista}</ul></div>", unsafe_allow_html=True)
 
-    total = len(pares)
+    total = len(pares)                          # secciones registradas (hojas de los archivos)
+    coinciden = total - len(con_contraste)
+    detalle_total = ("" if len(hor_d) == len(hor_t) else
+                     f"Hojas: Director {len(hor_d)} · TGE {len(hor_t)}")
+    tarjetas = (
+        f"<div class='tarjeta'><div class='t'>Secciones cuyo horario coincide con el horario registrado "
+        f"en el PME</div><div class='v'>{coinciden}</div></div>"
+        f"<div class='tarjeta'><div class='t'>Total de secciones del CE</div><div class='v'>{total}</div>"
+        + (f"<div class='c'>{esc(detalle_total)}</div>" if detalle_total else "") + "</div>")
     st.markdown(f"<div class='horario-total'>Secciones con contrastes entre el Director y el TGE: "
                 f"<b>{len(con_contraste)} de {total}</b>"
                 + (f"<br><span>{esc(', '.join(con_contraste))}</span>" if con_contraste else
-                   "<br><span>Todas las secciones coinciden.</span>") + "</div>", unsafe_allow_html=True)
+                   "<br><span>Todas las secciones coinciden.</span>")
+                + f"<div class='horario-interes'>Datos de interés para la autoevaluación:</div>"
+                  f"<div class='tarjetas'>{tarjetas}</div></div>", unsafe_allow_html=True)
 
 
 # =====================================================================
