@@ -1261,6 +1261,9 @@ def ventana_resumen(libro, estado, verif=None, comparacion=None):
     st.caption("Se comparan los datos de interés de cada hoja con el consolidado y con la autoevaluación "
                "(si se cargaron). La hoja C4.2 se evalúa después de comparar los horarios.")
     st.markdown("**Guardar los resultados**")
+    if archivo_fuente() is None or archivo_fuente(True) is None:
+        st.warning("No se encontró la fuente DejaVu Sans: en los archivos descargados las tildes pueden verse "
+                   "como recuadros. Suba la carpeta «fuentes» junto a app_visualizador.py en GitHub.")
     try:
         imagen = dibujar_informe(libro, estado, verif, comparacion)
         base = f"resumen_concordancia_{codigo_ce(libro) or 'CE'}"
@@ -1278,24 +1281,42 @@ def ventana_resumen(libro, estado, verif=None, comparacion=None):
 ANCHO_INFORME, ALTO_PAGINA, MARGEN_INFORME = 1240, 1754, 70
 COLORES_INFORME = {"v-ok": ("#E2EFDA", "#375623"), "v-dif": ("#FDECEC", "#B42318"), "v-nd": ("#FFFFFF", "#5B6B7C")}
 
-@st.cache_resource
-def fuente_informe(tam, negrita=False):
-    """Fuente con tildes y símbolos (DejaVu de matplotlib, del sistema o Arial); si no hay, la de Pillow."""
+# La fuente de Pillow por defecto NO tiene tildes (salen como recuadros), por eso se busca DejaVu Sans en:
+# 1) la carpeta «fuentes/» junto a esta app, 2) matplotlib, 3) el sistema, 4) descarga desde internet.
+URL_FUENTE = "https://cdn.jsdelivr.net/gh/matplotlib/matplotlib@v3.10.6/lib/matplotlib/mpl-data/fonts/ttf/{}"
+
+@st.cache_resource(show_spinner=False)
+def archivo_fuente(negrita=False):
+    """Ruta (o bytes descargados) de DejaVu Sans; None si no se encontró ninguna."""
     nombre = "DejaVuSans-Bold.ttf" if negrita else "DejaVuSans.ttf"
-    rutas = []
+    rutas = [os.path.join(CARPETA, "fuentes", nombre)]
     try:
         import matplotlib
         rutas.append(os.path.join(matplotlib.get_data_path(), "fonts", "ttf", nombre))
     except Exception:
         pass
-    rutas += [f"/usr/share/fonts/truetype/dejavu/{nombre}", nombre,
+    rutas += [f"/usr/share/fonts/truetype/dejavu/{nombre}",
               r"C:\Windows\Fonts\arialbd.ttf" if negrita else r"C:\Windows\Fonts\arial.ttf"]
     for ruta in rutas:
         try:
-            return ImageFont.truetype(ruta, tam)
+            ImageFont.truetype(ruta, 12)
+            return ruta
         except Exception:
             continue
-    return ImageFont.load_default(size=tam)
+    try:                                                # último recurso: descargar la fuente
+        r = requests.get(URL_FUENTE.format(nombre), timeout=30)
+        if r.ok:
+            ImageFont.truetype(io.BytesIO(r.content), 12)
+            return r.content
+    except Exception:
+        pass
+    return None
+
+def fuente_informe(tam, negrita=False):
+    origen = archivo_fuente(negrita)
+    if origen is None:
+        return ImageFont.load_default(size=tam)         # sin tildes: se avisa en la ventana de resumen
+    return ImageFont.truetype(io.BytesIO(origen) if isinstance(origen, bytes) else origen, tam)
 
 def texto_informe(t):
     """Texto apto para la fuente del informe: emojis de color -> ✔ / ✖ / ⚠."""
