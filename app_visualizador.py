@@ -1231,11 +1231,31 @@ def concordancia_por_hoja(libro, verif, comparacion):
             if "ok" not in comparado and "dif" not in comparado:
                 continue                                  # sin referencia: no cuenta
             lista = resultado.setdefault(datos["hoja"], [])
-            fuentes = [f"{n} {texto_auto(r[1], conf, True) if r[0] == 'valor' else '—'}"
-                       for n, r, x in ((nombre_a, ra, ea), ("Consolidado", rc, ec)) if ESTADOS_AUTO[x][1] == "dif"]
-            if fuentes:
-                lista.append(f"Autoevaluación «{etq}»: {texto_auto(va, conf)} · " + " · ".join(fuentes))
+            if "dif" in comparado:
+                lista.append(correccion_autoevaluacion(cod, etq, va, conf, nombre_a, ra, ea, rc, ec))
     return resultado
+
+def correccion_autoevaluacion(cod, etq, va, conf, nombre_a, ra, ea, rc, ec):
+    """Texto claro de qué escribió el equipo directivo y qué dato debe colocar según Indicadores/Consolidado.
+    Ej.: «Corregir en la autoevaluación (hoja «Datos de métricas», C5.3) «…»: se escribió 15 → debe
+    colocarse 0, según Indicadores y Consolidado.»"""
+    escrito = "se dejó en blanco" if vacio(va) else f"se escribió {texto_auto(va, conf)}"
+    refs = []                                               # (fuente, valor esperado en texto)
+    for nombre_ref, r, e in ((nombre_a, ra, ea), ("Consolidado", rc, ec)):
+        if r[0] == "valor" and ESTADOS_AUTO[e][1] in ("ok", "dif"):
+            refs.append((nombre_ref, "en blanco" if es_sin_dato(r[1]) else texto_auto(r[1], conf, True)))
+    if refs and all(v == refs[0][1] for _, v in refs):     # Indicadores y Consolidado dicen lo mismo
+        fuente = " y ".join(n for n, _ in refs)
+        if nombre_a == "Horarios":
+            fuente = fuente.replace("Horarios", "la comparación de horarios")
+        debe = f"debe colocarse {refs[0][1]}, según {fuente}"
+    elif refs:                                              # no coinciden entre sí: se muestran ambos
+        debe = "debe colocarse " + " o ".join(f"{v} según {n}" for n, v in refs) + \
+               " (Indicadores y Consolidado no coinciden: revise cuál es el correcto)"
+    else:
+        debe = "revise el dato"
+    return (f"Corregir en la autoevaluación (hoja «Datos de métricas», {cod}) «{etq}»: "
+            f"{escrito} → {debe}.")
 
 @st.dialog("Resumen de concordancia", width="large")
 def ventana_resumen(libro, estado, verif=None, comparacion=None):
