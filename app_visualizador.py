@@ -1176,7 +1176,7 @@ def mostrar_datos_redactados(libro, nombre_hoja, comparacion):
                 f" &nbsp;·&nbsp; Estado del dato: <b>{esc(datos['estado_dato'] or '—')}</b> &nbsp;·&nbsp; "
                 f"Resultado de la métrica en la autoevaluación: <b>{esc(res_txt)}</b></div>", unsafe_allow_html=True)
     if horarios and not any(f[3][0] == "valor" for f in datos["filas"]):
-        st.caption("Para comparar, pegue arriba los links de los horarios del Director y del TGE.")
+        st.caption("Para comparar, cargue arriba los horarios del Director y del TGE (link de Drive o archivo .xlsx).")
 
 # B.4 Tabla de datos (formato con pandas Styler) ------------------------------
 ERRORES_EXCEL = {"#DIV/0!", "#REF!", "#N/A", "#VALUE!", "#NAME?", "#NUM!", "#NULL!"}
@@ -1279,9 +1279,19 @@ def normalizar_asignatura(v):
     t = " ".join(quitar_acentos(formatear(v)).upper().split())
     return re.sub(r"\s*-\s*", "-", t)
 
+PALABRAS_REFUERZO = {"RE", "REMEDIACION", "REFUERZO"}   # «Remediación», «Refuerzo» y «RE» se tratan igual
+
 def asignatura_clave(v):
-    t = normalizar_asignatura(v)
-    return t if t in ASIGNATURAS_CLAVE else ""
+    """Asignatura clave de una celda del horario, sin importar mayúsculas, tildes ni plurales:
+    'Matemáticas' -> MATEMATICA; 'Remediación Matemáticas', 'Refuerzo matemática', 'RE-Matemática'
+    -> RE-MATEMATICA (igual con Lenguaje). Otras asignaturas -> ""."""
+    palabras = re.sub(r"[^A-Z]+", " ", quitar_acentos(formatear(v)).upper()).split()
+    palabras = [p[:-1] if len(p) > 3 and p.endswith("S") else p for p in palabras]   # plural -> singular
+    mat, len_ = "MATEMATICA" in palabras, "LENGUAJE" in palabras
+    if mat == len_:                                     # ninguna de las dos (o ambas: celda ambigua)
+        return ""
+    base = "MATEMATICA" if mat else "LENGUAJE"
+    return f"RE-{base}" if PALABRAS_REFUERZO & set(palabras) else base
 
 def normalizar_hora(v):
     return re.sub(r"[\s.]", "", formatear(v).lower())
@@ -1369,36 +1379,65 @@ def html_horario(filas, lado):
     return f"<div class='horario-cont'><table class='horario'><thead><tr><th>Hora</th>{cab}</tr></thead>" \
            f"<tbody>{cuerpo}</tbody></table></div>"
 
-def link_horario(etiqueta, clave, ayuda):
-    """Campo de link que conserva su valor al cambiar de hoja."""
-    valor = st.text_input(etiqueta, value=st.session_state.get(clave, ""), help=ayuda,
-                          placeholder="https://drive.google.com/file/d/…")
-    st.session_state[clave] = valor
-    return valor.strip()
+def fuente_horario(etiqueta, clave, ayuda):
+    """Link de Google Drive o archivo .xlsx subido para un archivo de horarios. Lo elegido se conserva al
+    cambiar de hoja (los widgets se borran al no mostrarse, por eso se guarda aparte en la sesión).
+    Devuelve una función que entrega los bytes del Excel, o None si aún no se eligió nada."""
+    st.markdown(f"**{etiqueta}**")
+    opciones = ["Link de Google Drive", "Subir archivo"]
+    k_origen, k_link, k_subir = f"w{clave}_origen", f"w{clave}_link", f"w{clave}_subir"
+    if k_origen not in st.session_state:                 # se restaura lo elegido antes de cambiar de hoja
+        st.session_state[k_origen] = st.session_state.get(f"{clave}_origen", opciones[0])
+    if k_link not in st.session_state:
+        st.session_state[k_link] = st.session_state.get(clave, "")
+    origen = st.radio(etiqueta, opciones, horizontal=True, label_visibility="collapsed", key=k_origen)
+    st.session_state[f"{clave}_origen"] = origen
+    if origen == "Link de Google Drive":
+        link = st.text_input("Link del archivo en Google Drive", key=k_link, help=ayuda,
+                             placeholder="https://drive.google.com/file/d/…").strip()
+        st.session_state[clave] = link
+        return (lambda: descargar_de_drive(link)) if link else None
+    ya_mostrado = k_subir in st.session_state           # False recién vuelto de otra hoja
+    tenia_archivo = st.session_state.get(f"{clave}_en_uploader", False)
+    subido = st.file_uploader("Excel (.xlsx)", type=["xlsx", "xlsm"], key=k_subir, help=ayuda)
+    if subido:
+        st.session_state[f"{clave}_archivo"] = (subido.getvalue(), subido.name)
+    elif ya_mostrado and tenia_archivo:                  # el usuario quitó el archivo con la «x»
+        st.session_state.pop(f"{clave}_archivo", None)
+    st.session_state[f"{clave}_en_uploader"] = bool(subido)
+    guardado = st.session_state.get(f"{clave}_archivo")
+    if not guardado:
+        return None
+    if not subido:
+        st.caption(f"Se usa el archivo ya subido: {guardado[1]} (suba otro para reemplazarlo).")
+    return lambda: guardado[0]
 
 def mostrar_comparacion_horarios():
     st.markdown("<div class='interes-titulo'>Comparación de horarios: Director vs TGE</div>"
-                "<div class='paso'>Pegue los links de Google Drive de los dos archivos de horarios "
-                "(compartidos como «Cualquier persona con el enlace»). Se contrastan por grado "
+                "<div class='paso'>Para cada archivo de horarios, pegue su link de Google Drive (compartido como "
+                "«Cualquier persona con el enlace») o suba el archivo Excel (.xlsx). Se contrastan por grado "
                 "las asignaturas <b style='display:inline'>MATEMATICA, LENGUAJE, RE-MATEMATICA y RE-LENGUAJE</b>; "
-                "las demás se muestran en gris y no se comparan.</div>", unsafe_allow_html=True)
+                "las demás se muestran en gris y no se comparan. No cuentan como diferencia las mayúsculas, "
+                "tildes ni plurales (Matemáticas = Matemática), y «Remediación», «Refuerzo» y «RE» se toman "
+                "como equivalentes (p. ej. Remediación Matemáticas = Refuerzo Matemática).</div>",
+                unsafe_allow_html=True)
     c1, c2 = st.columns(2)
     with c1:
-        link_d = link_horario("1. Horarios proporcionados por el Director", "_link_horario_director",
-                              "Excel con una hoja por grado/sección (HORA, LUNES … VIERNES).")
+        fuente_d = fuente_horario("1. Horarios proporcionados por el Director", "_link_horario_director",
+                                  "Excel con una hoja por grado/sección (HORA, LUNES … VIERNES).")
     with c2:
-        link_t = link_horario("2. Horarios validados por el TGE", "_link_horario_tge",
-                              "Excel con una hoja por grado/sección (HORA, LUNES … VIERNES).")
-    if not (link_d and link_t):
-        st.caption("Cuando estén los dos links se mostrará la comparación.")
+        fuente_t = fuente_horario("2. Horarios validados por el TGE", "_link_horario_tge",
+                                  "Excel con una hoja por grado/sección (HORA, LUNES … VIERNES).")
+    if not (fuente_d and fuente_t):
+        st.caption("Cuando estén los dos archivos (link o archivo subido) se mostrará la comparación.")
         return
     try:
-        hor_d = leer_horarios(descargar_de_drive(link_d))
+        hor_d = leer_horarios(fuente_d())
     except Exception as e:
         st.error(f"Horarios del Director: {e}")
         return
     try:
-        hor_t = leer_horarios(descargar_de_drive(link_t))
+        hor_t = leer_horarios(fuente_t())
     except Exception as e:
         st.error(f"Horarios del TGE: {e}")
         return
