@@ -602,9 +602,12 @@ def pedir_inicio_sesion():
 INTENTOS_MAXIMOS = 5
 
 def huella_contrasena():
-    """Huella SHA-256 guardada en Secrets, o "" si no está configurada."""
+    """Huella SHA-256 guardada en Secrets (sin espacios ni comillas sobrantes), o "" si no está."""
     try:
-        return str(st.secrets.get("contrasena_sha256", "")).strip().lower()
+        valor = st.secrets.get("contrasena_sha256", "")
+        if not valor and "auth" in st.secrets:          # error común: la línea quedó debajo de [auth]
+            valor = st.secrets["auth"].get("contrasena_sha256", "")
+        return re.sub(r"[\s\"']", "", str(valor)).lower()
     except Exception:
         return ""
 
@@ -612,9 +615,15 @@ def pedir_contrasena():
     """Paso 2: contraseña de acceso. Devuelve True si ya se ingresó correctamente en esta sesión."""
     if st.session_state.get("acceso_ok"):
         return True
-    if not huella_contrasena():                         # sin contraseña configurada nadie entra
+    huella_guardada = huella_contrasena()
+    if not huella_guardada:                             # sin contraseña configurada nadie entra
         st.error("La contraseña de acceso aún no está configurada. Agregue la línea contrasena_sha256 "
                  "en los *Secrets* de la app (vea el archivo `secrets_ejemplo.toml`).")
+        return False
+    if not re.fullmatch(r"[0-9a-f]{64}", huella_guardada):
+        st.error("El valor de contrasena_sha256 en los *Secrets* no es una huella válida: debe tener "
+                 f"64 caracteres (números y letras a–f) y tiene {len(huella_guardada)}. "
+                 "Revise que no haya quedado el texto de ejemplo de la plantilla.")
         return False
     st.markdown("<div class='paso'><b>Paso 2 · Contraseña de acceso</b>"
                 "Ingrese la contraseña para acceder al visualizador.</div>", unsafe_allow_html=True)
@@ -626,8 +635,8 @@ def pedir_contrasena():
         clave = st.text_input("Contraseña", type="password")
         enviar = st.form_submit_button("Ingresar", type="primary")
     if enviar:
-        huella = hashlib.sha256(clave.encode("utf-8")).hexdigest()
-        if hmac.compare_digest(huella, huella_contrasena()):
+        huella = hashlib.sha256(clave.strip().encode("utf-8")).hexdigest()   # sin espacios al inicio/final
+        if hmac.compare_digest(huella, huella_guardada):
             st.session_state["acceso_ok"] = True
             st.session_state.pop("intentos_contrasena", None)
             st.rerun()
@@ -794,31 +803,33 @@ def obtener_consolidado():
         st.sidebar.error(f"No se pudo leer el consolidado: {e}")
         return None
 
-def mostrar_verificacion(verif):
-    """Resumen de la verificación de los datos de interés contra el consolidado."""
-    filas = verif["filas"]
+def mostrar_verificacion(verif, nombre_hoja):
+    """Verificación contra el consolidado SOLO de los datos de interés de la hoja seleccionada."""
+    filas = [f for f in verif["filas"] if f[0] == nombre_hoja]
+    if not filas:                                       # hoja sin datos de interés (anexos, descripción…)
+        return
     ok = sum(1 for f in filas if f[5] == "ok")
     dif = sum(1 for f in filas if f[5] == "dif")
     nd = len(filas) - ok - dif
-    if not filas or nd == len(filas):
-        etiqueta = f"⚠️ Verificación con el consolidado: el CE {verif['codigo'] or '(sin código)'} no aparece en el consolidado"
+    if nd == len(filas):
+        etiqueta = (f"⚠️ Verificación con el consolidado: el CE {verif['codigo'] or '(sin código)'} "
+                    f"no aparece en esta hoja del consolidado")
     elif dif or nd:
-        etiqueta = (f"⚠️ Verificación con el consolidado: {ok} de {len(filas)} datos coinciden"
-                    + (f" · {dif} diferentes" if dif else "") + (f" · {nd} no encontrados" if nd else ""))
+        etiqueta = (f"⚠️ Verificación con el consolidado: {ok} de {len(filas)} datos de esta hoja coinciden"
+                    + (f" · {dif} diferente{'s' if dif > 1 else ''}" if dif else "")
+                    + (f" · {nd} no encontrado{'s' if nd > 1 else ''}" if nd else ""))
+    elif len(filas) == 1:
+        etiqueta = "✅ Verificación con el consolidado: el dato de esta hoja coincide"
     else:
-        etiqueta = f"✅ Verificación con el consolidado: los {len(filas)} datos de interés coinciden"
+        etiqueta = f"✅ Verificación con el consolidado: los {len(filas)} datos de esta hoja coinciden"
     with st.expander(etiqueta, expanded=bool(dif)):
-        solo_dif = st.checkbox("Mostrar solo diferencias", value=bool(dif), key="verif_solo_dif")
         nombre_estado = {"ok": "✅ Coincide", "dif": "❌ Diferente", "no_encontrado": "— No encontrado"}
         cuerpo = "".join(
-            f"<tr class='{e}'><td>{esc(h)}</td><td>{esc(t)}</td><td>{esc(c)}</td><td>{esc(va)}</td>"
+            f"<tr class='{e}'><td>{esc(t)}</td><td>{esc(c)}</td><td>{esc(va)}</td>"
             f"<td>{esc(vc)}</td><td>{nombre_estado[e]}</td></tr>"
-            for h, t, c, va, vc, e in filas if not solo_dif or e != "ok")
-        if not cuerpo:
-            st.caption("No hay diferencias.")
-            return
+            for _, t, c, va, vc, e in filas)
         st.markdown("<div class='tabla-contenedor'><table class='tabla-excel tabla-verif'><thead><tr>"
-                    "<th>Hoja</th><th>Dato de interés</th><th>Celda</th><th>Archivo cargado</th>"
+                    "<th>Dato de interés</th><th>Celda</th><th>Archivo cargado</th>"
                     f"<th>Consolidado</th><th>Estado</th></tr></thead><tbody>{cuerpo}</tbody></table></div>",
                     unsafe_allow_html=True)
 
@@ -1133,10 +1144,10 @@ def main():
         st.markdown(f"<div class='centro'>{esc(libro['centro'])}</div>", unsafe_allow_html=True)
     consolidado = obtener_consolidado()     # verificación de datos de interés (opcional)
     verif = verificar_con_consolidado(libro, consolidado) if consolidado else None
-    if verif:
-        mostrar_verificacion(verif)
     nombre = elegir_hoja(libro)
     hoja = libro["hojas"][nombre]
+    if verif:
+        mostrar_verificacion(verif, nombre)     # solo los datos de la hoja seleccionada
     mostrar_ficha(libro, hoja, verif)
     if codigo_de_hoja(nombre) == CODIGO_HOJA_HORARIOS:   # C4.2: contraste de horarios antes de la tabla
         mostrar_comparacion_horarios()
