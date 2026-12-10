@@ -75,6 +75,36 @@ DATOS_INTERES = {
     "C 6.3 Acceso a la plataforma":   {"titulos": "G1:H1", "valores": "G2:H2", "formato": "fraccion"},
 }
 
+# Archivo de AUTOEVALUACIÓN (tercer archivo, p. ej. «iaac2v.xlsx»): hoja «Datos de métricas».
+# Para cada indicador, la celda del archivo del CE que corresponde a cada dato de entrada, EN EL MISMO
+# ORDEN en que aparecen en la autoevaluación. None = sin equivalente en el archivo del CE.
+#   "escala": 100 si el archivo del CE guarda el porcentaje como 82.69 y la autoevaluación como 0.8269.
+#   "pct": True si los datos de la autoevaluación son porcentajes guardados como fracción (se muestran con %).
+#   "horarios": True -> se compara con el resultado de la comparación de horarios (hoja C4.2).
+MAPA_AUTOEVALUACION = {
+    "C1.1": {"celdas": ["C3", "D3", "E3", "F3", "G3", "H3"], "escala": 100, "pct": True},
+    "C1.2": {"celdas": ["S4", "T4"]},
+    "C2.1": {"celdas": ["U4", "V4"]},
+    "C2.2": {"celdas": ["U6", "V6"]},
+    "C2.3": {"celdas": ["U4", "V4"]},
+    "C2.4": {"celdas": ["V6", "W6", "X6", "Y6", "Z6", "AA6"], "pct": True},
+    "C2.5": {"celdas": ["F5", "J5"]},                 # Medio+Alto final · docentes con TEACH inicial y final
+    "C3.1": {"celdas": ["F3", "G3"], "pct": True},     # Matemáticas · Lenguaje
+    "C3.3": {"celdas": ["S3", "T3"], "pct": True},
+    "C3.5": {"celdas": ["E2", "F2"], "pct": True},
+    "C4.1": {"celdas": [None, "C2", None]},            # SIGES (sin dato en el CE) · LXP · ajuste
+    "C4.2": {"horarios": True},                        # secciones que coinciden · total de secciones
+    "C4.3": {"celdas": ["F4", "D4"], "escala": 100, "pct": True},   # Matemáticas · Lenguaje (orden invertido)
+    "C5.2": {"celdas": ["C5", None, "F5", "H5", "J5", "L5", "N5"]},  # TEACH inicial · may (no hay) · jun … oct
+    "C5.3": {"celdas": ["D5", "C5"]},                  # con retroalimentación · total (orden invertido)
+    "C5.4": {"celdas": ["J2", "K2", "L2"]},
+    "C5.5": {"celdas": ["F5", "E5"]},                  # ejecutadas · totales (orden invertido)
+    "C5.6": {"celdas": [None, "D4"]},                  # con seguimiento (dato del Director) · total
+    "C6.1": {"celdas": ["G2", "F2"]},                  # días con internet · días monitoreados
+    "C6.2": {"celdas": ["C7", "E7", "D7", "F7"]},
+    "C6.3": {"celdas": ["G2", "H2"], "pct": True},
+}
+
 COLORES = {
     "primario": "#1F4E79", "primario_claro": "#DCE6F2", "texto": "#1E2A38", "texto_suave": "#5B6B7C",
     "nivel1": "#F8CBAD", "nivel2": "#FFE699", "nivel3": "#C6E0B4", "nivel4": "#A9D08E",
@@ -382,6 +412,22 @@ def valores_iguales(a, b):
         return abs(a - b) <= 1e-6 * max(1, abs(a), abs(b))
     return quitar_acentos(formatear(a)).strip() == quitar_acentos(formatear(b)).strip()
 
+def ubicar_ce(grid, tabla, codigo):
+    """(fila, col) del código del CE en la hoja del archivo y fila del CE en el consolidado (o None)."""
+    pos = next(((r, c) for r, f in enumerate(grid) for c, v in enumerate(f) if es_codigo(v, codigo)), None)
+    fila_con = None
+    if pos and tabla:
+        fila_con = next((i for i, f in enumerate(tabla) if pos[1] < len(f) and es_codigo(f[pos[1]], codigo)), None)
+    return pos, fila_con
+
+def valor_grid(grid, f, c):
+    return grid[f - 1][c - 1] if 1 <= f <= len(grid) and 1 <= c <= len(grid[0]) else None
+
+def valor_tabla(tabla, pos, fila_con, f, c):
+    """Valor del consolidado que corresponde a la celda (f, c) del archivo del CE."""
+    fr = fila_con + (f - 1 - pos[0])
+    return tabla[fr][c - 1] if 0 <= fr < len(tabla) and c - 1 < len(tabla[fr]) else None
+
 def verificar_con_consolidado(libro, consolidado):
     """Compara cada dato de interés del archivo cargado con el consolidado.
     Devuelve {"codigo", "filas": [(hoja, título, celda, valor archivo, valor consolidado, estado)],
@@ -393,11 +439,8 @@ def verificar_con_consolidado(libro, consolidado):
         if not hoja:
             continue
         grid = hoja["grid"]
-        pos = next(((r, c) for r, f in enumerate(grid) for c, v in enumerate(f) if es_codigo(v, codigo)), None)
         tabla = consolidado.get(nombre)
-        fila_con = None
-        if pos and tabla:
-            fila_con = next((i for i, f in enumerate(tabla) if pos[1] < len(f) and es_codigo(f[pos[1]], codigo)), None)
+        pos, fila_con = ubicar_ce(grid, tabla, codigo)
         for titulo, texto, celda, _ in leer_datos_interes(hoja):
             if not celda:
                 continue                                 # tarjeta «por completar»: no hay celda que comparar
@@ -405,14 +448,135 @@ def verificar_con_consolidado(libro, consolidado):
             if fila_con is None:
                 estado, texto_con = "no_encontrado", ("hoja no encontrada" if not tabla else "CE no encontrado")
             else:
-                vi = grid[f - 1][c - 1] if f <= len(grid) and c <= len(grid[0]) else None
-                fr = fila_con + (f - 1 - pos[0])
-                vc = tabla[fr][c - 1] if 0 <= fr < len(tabla) and c - 1 < len(tabla[fr]) else None
+                vi = valor_grid(grid, f, c)
+                vc = valor_tabla(tabla, pos, fila_con, f, c)
                 estado = "ok" if valores_iguales(vi, vc) else "dif"
                 texto_con = texto_valor(vc, *formato_dato(conf, celda)) or "—"
             filas.append((nombre, titulo, celda, texto, texto_con, estado))
             por_celda[(nombre, celda)] = (estado, texto_con)
     return {"codigo": codigo, "filas": filas, "por_celda": por_celda}
+
+# A.6c Archivo de autoevaluación (formato distinto: «A-B Datos» + «Datos de métricas») ------------
+def a_numero(v):
+    """'0.8269' -> 0.8269 (este archivo guarda los números como texto). Otros textos se dejan igual."""
+    if isinstance(v, str):
+        t = v.strip().replace(",", ".")
+        if not t:
+            return None
+        try:
+            return float(t)
+        except ValueError:
+            return v.strip()
+    return v
+
+def buscar_hoja_por_nombre(wb, *claves):
+    """Primera hoja cuyo nombre (sin acentos ni mayúsculas) contiene todas las claves."""
+    for ws in wb.worksheets:
+        n = quitar_acentos(ws.title)
+        if all(k in n for k in claves):
+            return ws
+    return None
+
+def valor_junto_a(ws, etiqueta, por_defecto):
+    """Valor a la derecha de la celda cuyo texto es «etiqueta» (p. ej. «Nombre del CE» → B5)."""
+    for fila in ws.iter_rows():
+        for celda in fila:
+            if isinstance(celda.value, str) and quitar_acentos(celda.value).strip() == etiqueta:
+                return ws.cell(celda.row, celda.column + 1).value
+    return ws[por_defecto].value
+
+@st.cache_data(show_spinner="Leyendo la autoevaluación…")
+def leer_autoevaluacion(contenido):
+    """{"nombre", "codigo", "indicadores": {"C1.1": {"titulo", "estado", "resultado", "datos": [(etiqueta, valor)]}}}"""
+    wb = openpyxl.load_workbook(io.BytesIO(contenido), data_only=True)
+    ws_ab = buscar_hoja_por_nombre(wb, "a-b", "datos")
+    ws_m = buscar_hoja_por_nombre(wb, "datos de metricas")
+    if not ws_ab or not ws_m:
+        raise ValueError("No se encontraron las hojas «A-B Datos» y «Datos de métricas». "
+                         "¿Es un archivo de autoevaluación?")
+    nombre = formatear(valor_junto_a(ws_ab, "nombre del ce", "B5"))
+    codigo = formatear(valor_junto_a(ws_ab, "codigo de infraestructura", "D5")).replace(" ", "").split(".")[0]
+    indicadores, actual = {}, None
+    for a, b, c, d, *_ in ws_m.iter_rows(min_col=1, max_col=5, values_only=True):
+        cod = formatear(a)
+        if re.fullmatch(r"C\d\.\d", cod):                      # inicio de bloque: C1.1, C1.2, …
+            actual = {"titulo": formatear(b), "estado": formatear(d), "resultado": None, "datos": []}
+            indicadores[cod] = actual
+        elif actual is not None and not vacio(b):
+            if quitar_acentos(formatear(b)).startswith("resultado de la metrica"):
+                actual["resultado"] = a_numero(c)
+                actual = None                                    # fin del bloque
+            else:
+                actual["datos"].append((formatear(b), a_numero(c)))
+    return {"nombre": nombre, "codigo": codigo, "indicadores": indicadores}
+
+def concordancia_autoevaluacion(libro, auto):
+    """(código coincide, nombre coincide). Sin coincidencia de código no se compara nada."""
+    codigo_ok = bool(auto["codigo"]) and auto["codigo"] == codigo_ce(libro)
+    def limpio(t):
+        return " ".join(re.sub(r"[^a-z0-9 ]", " ", quitar_acentos(t)).split())
+    nombre_libro = limpio(libro.get("centro", "").split("—")[-1])
+    nombre_auto = limpio(auto["nombre"])
+    nombre_ok = bool(nombre_auto) and (nombre_auto == nombre_libro or nombre_auto in nombre_libro
+                                       or nombre_libro in nombre_auto)
+    return codigo_ok, nombre_ok
+
+def estado_autoevaluacion(va, ref, escala):
+    """Compara un dato de la autoevaluación con su referencia (tipo, valor).
+    Estados: ok | dif | sin_dato | falta_auto | ref_vacia | sin_ref | no_cargado | no_encontrado."""
+    tipo, vr = ref
+    if tipo != "valor":
+        return tipo
+    vr = a_numero(vr)
+    if vacio(va) and vacio(vr):
+        return "sin_dato"
+    if vacio(va):
+        return "falta_auto"
+    if vacio(vr):
+        return "ref_vacia"
+    if es_numero(va) and es_numero(vr):
+        vr = vr / escala
+        return "ok" if abs(va - vr) <= 5.1e-5 * max(1, abs(vr)) else "dif"   # tolera redondeo a 4 decimales
+    return "ok" if valores_iguales(va, vr) else "dif"
+
+def comparar_autoevaluacion(libro, auto, consolidado, horarios):
+    """{código: {"hoja", "titulo", "estado_dato", "resultado", "conf", "filas": [(etiqueta, valor auto, celda,
+    ref archivo, estado archivo, ref consolidado, estado consolidado)]}}. ref = (tipo, valor)."""
+    codigo = codigo_ce(libro)
+    resultado = {}
+    for cod, conf in MAPA_AUTOEVALUACION.items():
+        ind = auto["indicadores"].get(cod)
+        if not ind:
+            continue
+        candidatas = [n for n in libro["hojas"] if codigo_de_hoja(n) == cod and "anexo" not in quitar_acentos(n)]
+        nombre_hoja = next((n for n in candidatas if n in DATOS_INTERES), candidatas[0] if candidatas else None)
+        hoja = libro["hojas"].get(nombre_hoja) if nombre_hoja else None
+        tabla = consolidado.get(nombre_hoja) if consolidado and nombre_hoja else None
+        pos, fila_con = ubicar_ce(hoja["grid"], tabla, codigo) if hoja else (None, None)
+        escala, filas = conf.get("escala", 1), []
+        for k, (etiqueta, va) in enumerate(ind["datos"]):
+            if conf.get("horarios"):
+                celda = "horarios"
+                ref_a = ("valor", horarios[k]) if horarios and k < len(horarios) else ("sin_ref", None)
+                ref_c = ("sin_ref", None)
+            else:
+                celda = conf["celdas"][k] if k < len(conf["celdas"]) else None
+                if not celda or not hoja:
+                    ref_a = ref_c = ("sin_ref", None)
+                else:
+                    (f, c), = celdas_de_rango(celda)
+                    ref_a = ("valor", valor_grid(hoja["grid"], f, c))
+                    if not consolidado:
+                        ref_c = ("no_cargado", None)
+                    elif fila_con is None:
+                        ref_c = ("no_encontrado", None)
+                    else:
+                        ref_c = ("valor", valor_tabla(tabla, pos, fila_con, f, c))
+            filas.append((etiqueta, va, celda, ref_a, estado_autoevaluacion(va, ref_a, escala),
+                          ref_c, estado_autoevaluacion(va, ref_c, escala)))
+        resultado[cod] = {"hoja": nombre_hoja, "titulo": ind["titulo"], "estado_dato": ind["estado"],
+                          "resultado": ind["resultado"], "conf": conf, "filas": filas}
+    return resultado
 
 # A.7 Descarga desde Google Drive -----------------------------------------
 def id_de_drive(link):
@@ -514,6 +678,9 @@ def aplicar_estilos():
       .tarjeta .verif.nd {{ color:{c['texto_suave']}; font-weight:400; }}
       .tabla-verif tbody tr.dif td {{ background:#FDECEC !important; color:#B42318; font-weight:600; }}
       .tabla-verif tbody tr.no_encontrado td {{ color:{c['texto_suave']}; font-style:italic; }}
+      .tabla-auto td.est-ok {{ color:#375623; font-weight:600; }}
+      .tabla-auto td.est-dif {{ color:#B42318; font-weight:700; background:#FDECEC !important; }}
+      .tabla-auto td.est-nd {{ color:{c['texto_suave']}; font-style:italic; }}
 
       /* Comparación de horarios (C4.2) */
       .horario-titulo {{ color:{c['primario']}; font-weight:700; font-size:0.95rem; margin:4px 0; }}
@@ -577,7 +744,7 @@ def login_configurado():
 
 def cerrar_sesion():
     """Cierra la sesión de Google y olvida la contraseña y el archivo de esta sesión."""
-    for clave in ("acceso_ok", "intentos_contrasena", "libro"):
+    for clave in ("acceso_ok", "intentos_contrasena", "libro", "_resultado_horarios"):
         st.session_state.pop(clave, None)
     st.logout()
 
@@ -654,6 +821,7 @@ def elegir_archivo():
         st.sidebar.caption(libro["ruta"])
         if st.sidebar.button("Cambiar archivo", use_container_width=True):
             del st.session_state["libro"]
+            st.session_state.pop("_resultado_horarios", None)
             st.rerun()
         return libro
     st.markdown("<div class='paso'><b>Paso 3 · Archivo de datos</b>"
@@ -832,6 +1000,91 @@ def mostrar_verificacion(verif, nombre_hoja):
                     "<th>Dato de interés</th><th>Celda</th><th>Archivo cargado</th>"
                     f"<th>Consolidado</th><th>Estado</th></tr></thead><tbody>{cuerpo}</tbody></table></div>",
                     unsafe_allow_html=True)
+
+# B.3c Archivo de autoevaluación (tercer archivo) ------------------------------
+ESTADOS_AUTO = {"ok": ("✅ Coincide", "ok"), "dif": ("❌ Diferente", "dif"),
+                "sin_dato": ("— Sin dato en ambos", "nd"), "falta_auto": ("⚠️ Vacío en la autoevaluación", "dif"),
+                "ref_vacia": ("— Sin dato de referencia", "nd"), "sin_ref": ("— Sin equivalente", "nd"),
+                "no_cargado": ("— Consolidado no cargado", "nd"), "no_encontrado": ("— CE no encontrado", "nd")}
+
+def obtener_autoevaluacion():
+    """Tercer archivo: se sube o se pega su link de Drive en la barra lateral. Devuelve el dict leído o None."""
+    st.sidebar.header("Autoevaluación del CE")
+    subido = st.sidebar.file_uploader("Subir autoevaluación (.xlsx)", type=["xlsx", "xlsm"], key="auto_subido",
+                                      help="Archivo con las hojas «A-B Datos» y «Datos de métricas».")
+    link = st.sidebar.text_input("…o link de Google Drive", value=st.session_state.get("_link_auto", ""),
+                                 placeholder="https://drive.google.com/file/d/…")
+    st.session_state["_link_auto"] = link
+    try:
+        if subido:
+            return leer_autoevaluacion(subido.getvalue()), subido.name
+        if link.strip():
+            return leer_autoevaluacion(descargar_de_drive(link.strip())), "Google Drive"
+    except Exception as e:
+        st.sidebar.error(f"Autoevaluación: {e}")
+    return None, ""
+
+def mostrar_concordancia(libro, auto, nombre_archivo, codigo_ok, nombre_ok):
+    if codigo_ok:
+        aviso = "" if nombre_ok else (" <b style='display:inline'>Atención:</b> el nombre no coincide exactamente "
+                                      f"con el del archivo del CE ({esc(libro['centro'])}).")
+        st.markdown(f"<div class='veredicto {'bien' if nombre_ok else 'mal'}'>✅ Autoevaluación ({esc(nombre_archivo)}) "
+                    f"concordante: {esc(auto['nombre'])} · código de infraestructura {esc(auto['codigo'])}.{aviso}</div>",
+                    unsafe_allow_html=True)
+    else:
+        st.markdown(f"<div class='veredicto mal'>❌ La autoevaluación ({esc(nombre_archivo)}) corresponde a "
+                    f"«{esc(auto['nombre'] or 'sin nombre')}» (código {esc(auto['codigo'] or 'sin código')}), "
+                    f"no al CE cargado ({esc(libro['centro'] or 'sin código')}). No se comparan sus datos.</div>",
+                    unsafe_allow_html=True)
+
+def texto_auto(v, conf, es_referencia=False):
+    """Valor para mostrar: porcentajes como «82.69 %» (las referencias se pasan a fracción con la escala)."""
+    v = a_numero(v)
+    if vacio(v):
+        return "—"
+    if es_numero(v) and conf.get("pct"):
+        frac = v / conf.get("escala", 1) if es_referencia else v
+        return formatear(round(frac * 100, 2)) + " %"
+    return formatear(v)
+
+def mostrar_autoevaluacion_hoja(comparacion, nombre_hoja):
+    """Comparación de la autoevaluación con el archivo del CE y el consolidado, solo de la hoja seleccionada."""
+    cod, datos = next(((k, d) for k, d in comparacion.items() if d["hoja"] == nombre_hoja), (None, None))
+    if not datos:
+        return
+    filas, conf = datos["filas"], datos["conf"]
+    comparables = {"ok", "dif", "falta_auto"}             # estados en los que sí hubo con qué comparar
+    def resumen(i, referencia):
+        n = sum(1 for f in filas if f[i] in comparables)
+        ok = sum(1 for f in filas if f[i] == "ok")
+        return f"{ok} de {n} coinciden con {referencia}" if n else f"sin datos para comparar con {referencia}"
+    dif = sum(1 for f in filas if ESTADOS_AUTO[f[4]][1] == "dif" or ESTADOS_AUTO[f[6]][1] == "dif")
+    hay_comparacion = any(f[4] in comparables or f[6] in comparables for f in filas)
+    icono = "⚠️" if dif else ("✅" if hay_comparacion else "ℹ️")
+    if conf.get("horarios"):
+        etiqueta = f"{icono} Autoevaluación {cod}: {resumen(4, 'la comparación de horarios')}"
+    else:
+        etiqueta = (f"{icono} Autoevaluación {cod}: {resumen(4, 'el archivo del CE')} · "
+                    f"{resumen(6, 'el consolidado')}")
+    with st.expander(etiqueta, expanded=bool(dif)):
+        cuerpo = ""
+        for etq, va, celda, ra, ea, rc, ec in filas:
+            cuerpo += (f"<tr><td>{esc(etq)}</td><td><b>{esc(texto_auto(va, conf))}</b></td><td>{esc(celda or '—')}</td>"
+                       f"<td>{esc(texto_auto(ra[1], conf, True) if ra[0] == 'valor' else '—')}</td>"
+                       f"<td class='est-{ESTADOS_AUTO[ea][1]}'>{ESTADOS_AUTO[ea][0]}</td>"
+                       f"<td>{esc(texto_auto(rc[1], conf, True) if rc[0] == 'valor' else '—')}</td>"
+                       f"<td class='est-{ESTADOS_AUTO[ec][1]}'>{ESTADOS_AUTO[ec][0]}</td></tr>")
+        st.markdown("<div class='tabla-contenedor'><table class='tabla-excel tabla-auto'><thead><tr>"
+                    "<th>Dato en la autoevaluación</th><th>Autoevaluación</th><th>Celda</th>"
+                    f"<th>{'Comparación de horarios' if conf.get('horarios') else 'Archivo del CE'}</th><th>Estado</th>"
+                    f"<th>Consolidado</th><th>Estado</th></tr></thead><tbody>{cuerpo}</tbody></table></div>",
+                    unsafe_allow_html=True)
+        if conf.get("horarios") and not any(f[3][0] == "valor" for f in filas):
+            st.caption("Para comparar, pegue arriba los links de los horarios del Director y del TGE.")
+        res = datos["resultado"]
+        res_txt = (formatear(round(res * 100, 2)) + " %") if es_numero(res) else (formatear(res) or "—")
+        st.caption(f"{cod} · {datos['titulo']}  ·  Estado del dato: {datos['estado_dato'] or '—'}  ·  "
+                   f"Resultado de la métrica en la autoevaluación: {res_txt}")
 
 # B.4 Tabla de datos (formato con pandas Styler) ------------------------------
 ERRORES_EXCEL = {"#DIV/0!", "#REF!", "#N/A", "#VALUE!", "#NAME?", "#NUM!", "#NULL!"}
@@ -1109,6 +1362,7 @@ def mostrar_comparacion_horarios():
 
     total = len(pares)                          # secciones registradas (hojas de los archivos)
     coinciden = total - len(con_contraste)
+    st.session_state["_resultado_horarios"] = (coinciden, total)   # lo usa la comparación con la autoevaluación
     detalle_total = ("" if len(hor_d) == len(hor_t) else
                      f"Hojas: Director {len(hor_d)} · TGE {len(hor_t)}")
     tarjetas = (
@@ -1144,6 +1398,11 @@ def main():
         st.markdown(f"<div class='centro'>{esc(libro['centro'])}</div>", unsafe_allow_html=True)
     consolidado = obtener_consolidado()     # verificación de datos de interés (opcional)
     verif = verificar_con_consolidado(libro, consolidado) if consolidado else None
+    auto, nombre_auto = obtener_autoevaluacion()   # tercer archivo (opcional)
+    codigo_ok = False
+    if auto:
+        codigo_ok, nombre_ok = concordancia_autoevaluacion(libro, auto)
+        mostrar_concordancia(libro, auto, nombre_auto, codigo_ok, nombre_ok)
     nombre = elegir_hoja(libro)
     hoja = libro["hojas"][nombre]
     if verif:
@@ -1151,6 +1410,10 @@ def main():
     mostrar_ficha(libro, hoja, verif)
     if codigo_de_hoja(nombre) == CODIGO_HOJA_HORARIOS:   # C4.2: contraste de horarios antes de la tabla
         mostrar_comparacion_horarios()
+    if auto and codigo_ok:                  # solo si la autoevaluación es del mismo CE
+        comparacion = comparar_autoevaluacion(libro, auto, consolidado,
+                                              st.session_state.get("_resultado_horarios"))
+        mostrar_autoevaluacion_hoja(comparacion, nombre)
     mostrar_tabla(hoja)
 
 main()
