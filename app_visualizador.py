@@ -744,7 +744,7 @@ def login_configurado():
 
 def cerrar_sesion():
     """Cierra la sesión de Google y olvida la contraseña y el archivo de esta sesión."""
-    for clave in ("acceso_ok", "intentos_contrasena", "libro", "_resultado_horarios"):
+    for clave in ("acceso_ok", "intentos_contrasena") + CLAVES_ARCHIVOS:
         st.session_state.pop(clave, None)
     st.logout()
 
@@ -812,46 +812,90 @@ def pedir_contrasena():
         st.error("Contraseña incorrecta." + (f" Le quedan {restantes} intento(s)." if restantes else ""))
     return False
 
-def elegir_archivo():
-    """Paso 2: subir el .xlsx o pegar el link de Drive. El libro cargado queda guardado en la sesión;
-    en la barra lateral aparece el botón «Cambiar archivo» para elegir otro."""
-    if st.session_state.get("libro"):
-        libro = st.session_state["libro"]
-        st.sidebar.header("Archivo de datos")
-        st.sidebar.caption(libro["ruta"])
-        if st.sidebar.button("Cambiar archivo", use_container_width=True):
-            del st.session_state["libro"]
-            st.session_state.pop("_resultado_horarios", None)
-            st.rerun()
-        return libro
-    st.markdown("<div class='paso'><b>Paso 3 · Archivo de datos</b>"
-                "Suba el archivo Excel (.xlsx) o escriba el link del archivo en Google Drive.</div>",
-                unsafe_allow_html=True)
+CLAVES_ARCHIVOS = ("libro", "auto", "auto_nombre", "_resultado_horarios")
+
+def origen_archivo(clave, con_ejemplo=False):
+    """Radio «Subir archivo / Link de Google Drive» con su campo. Devuelve una función que, al llamarla,
+    entrega (bytes, nombre) del archivo elegido, o (None, "") si no se eligió nada."""
     opciones = ["Subir archivo", "Link de Google Drive"]
-    if os.path.exists(ARCHIVO_EJEMPLO):
+    if con_ejemplo and os.path.exists(ARCHIVO_EJEMPLO):
         opciones.append("Archivo de ejemplo")
-    origen = st.radio("Origen del Excel", opciones, horizontal=True, label_visibility="collapsed")
-    libro = None
+    origen = st.radio("Origen", opciones, horizontal=True, label_visibility="collapsed", key=f"origen_{clave}")
+    if origen == "Subir archivo":
+        subido = st.file_uploader("Excel (.xlsx)", type=["xlsx", "xlsm"], key=f"subir_{clave}")
+        return lambda: (subido.getvalue(), subido.name) if subido else (None, "")
+    if origen == "Link de Google Drive":
+        link = st.text_input("Link del archivo en Google Drive", key=f"link_{clave}",
+                             placeholder="https://drive.google.com/file/d/…")
+        st.caption("El archivo debe estar compartido como «Cualquier persona con el enlace».")
+        return lambda: (descargar_de_drive(link.strip()), "Google Drive") if link.strip() else (None, "")
+    st.caption(f"Se usará {os.path.basename(ARCHIVO_EJEMPLO)}.")
+    return lambda: (open(ARCHIVO_EJEMPLO, "rb").read(), os.path.basename(ARCHIVO_EJEMPLO))
+
+def elegir_archivo():
+    """Paso 3: (1) archivo de indicadores del CE y (2) autoevaluación del CE; se cargan con «Continuar».
+    Devuelve (libro, autoevaluación o None, nombre del archivo de autoevaluación). Quedan guardados en la
+    sesión y en la barra lateral aparece «Cambiar archivos» para volver a este paso."""
+    if st.session_state.get("libro"):
+        libro, auto = st.session_state["libro"], st.session_state.get("auto")
+        st.sidebar.header("Archivos cargados")
+        st.sidebar.caption(f"1. Indicadores: {libro['ruta']}")
+        st.sidebar.caption(f"2. Autoevaluación: {st.session_state.get('auto_nombre') or 'no cargada'}")
+        st.sidebar.button("Cambiar archivos", use_container_width=True, on_click=olvidar_archivos)
+        return libro, auto, st.session_state.get("auto_nombre", "")
+    marco = st.empty()                      # el paso 3 se dibuja aquí y se borra al cargar bien los archivos
+    with marco.container():
+        cargados = pedir_archivos()
+    if not cargados:
+        return None, None, ""
+    marco.empty()
+    libro, auto, nombre_auto = cargados
+    st.session_state.update({"libro": libro, "auto": auto, "auto_nombre": nombre_auto})
+    return elegir_archivo()                 # muestra los archivos cargados en la barra lateral
+
+def olvidar_archivos():
+    for clave in CLAVES_ARCHIVOS:
+        st.session_state.pop(clave, None)
+
+def pedir_archivos():
+    """Pantalla del paso 3. Devuelve (libro, autoevaluación o None, nombre) al pulsar «Continuar» con
+    archivos válidos y del mismo CE; si no, None (los errores se muestran en pantalla)."""
+    st.markdown("<div class='paso'><b>Paso 3 · Archivos del Centro Escolar</b>"
+                "Suba cada archivo Excel (.xlsx) o escriba su link de Google Drive y pulse «Continuar».</div>",
+                unsafe_allow_html=True)
+    st.markdown("<div class='interes-titulo'>1. Subir archivo de indicadores del Centro Escolar</div>",
+                unsafe_allow_html=True)
+    elegir_indicadores = origen_archivo("indicadores", con_ejemplo=True)
+    st.markdown("<div class='interes-titulo'>2. Subir autoevaluación del Centro Escolar</div>",
+                unsafe_allow_html=True)
+    st.caption("Archivo con las hojas «A-B Datos» y «Datos de métricas». Debe corresponder al mismo "
+               "Centro Escolar (mismo código).")
+    elegir_auto = origen_archivo("autoevaluacion")
+    if not st.button("Continuar", type="primary", icon=":material/arrow_forward:"):
+        return None
     try:
-        if origen == "Subir archivo":
-            subido = st.file_uploader("Excel (.xlsx)", type=["xlsx", "xlsm"])
-            if subido:
-                libro = cargar_libro(subido.getvalue(), subido.name)
-        elif origen == "Link de Google Drive":
-            link = st.text_input("Link del archivo en Google Drive",
-                                 placeholder="https://drive.google.com/file/d/…")
-            st.caption("El archivo debe estar compartido como «Cualquier persona con el enlace».")
-            if link.strip():
-                libro = cargar_libro(descargar_de_drive(link.strip()), "Google Drive")
-        elif st.button("Abrir archivo de ejemplo"):
-            with open(ARCHIVO_EJEMPLO, "rb") as f:
-                libro = cargar_libro(f.read(), os.path.basename(ARCHIVO_EJEMPLO))
+        contenido, nombre = elegir_indicadores()
+        if not contenido:
+            st.error("Falta el paso 1: suba el archivo de indicadores del Centro Escolar o pegue su link.")
+            return None
+        libro = cargar_libro(contenido, nombre)
     except Exception as e:
-        st.error(str(e))
-    if libro:
-        st.session_state["libro"] = libro
-        st.rerun()
-    return None
+        st.error(f"Archivo de indicadores: {e}")
+        return None
+    auto, nombre_auto = None, ""
+    try:
+        contenido, nombre_auto = elegir_auto()
+        if contenido:
+            auto = leer_autoevaluacion(contenido)
+    except Exception as e:
+        st.error(f"Autoevaluación: {e}")
+        return None
+    if auto and not concordancia_autoevaluacion(libro, auto)[0]:
+        st.error(f"La autoevaluación corresponde a «{auto['nombre'] or 'sin nombre'}» (código "
+                 f"{auto['codigo'] or 'sin código'}), pero el archivo de indicadores es de "
+                 f"{libro['centro'] or 'otro CE'}. Revise que ambos archivos sean del mismo Centro Escolar.")
+        return None
+    return libro, auto, nombre_auto
 
 def _sincronizar(origen, destino):
     st.session_state[destino] = st.session_state[origen]
@@ -1006,23 +1050,6 @@ ESTADOS_AUTO = {"ok": ("✅ Coincide", "ok"), "dif": ("❌ Diferente", "dif"),
                 "sin_dato": ("— Sin dato en ambos", "nd"), "falta_auto": ("⚠️ Vacío en la autoevaluación", "dif"),
                 "ref_vacia": ("— Sin dato de referencia", "nd"), "sin_ref": ("— Sin equivalente", "nd"),
                 "no_cargado": ("— Consolidado no cargado", "nd"), "no_encontrado": ("— CE no encontrado", "nd")}
-
-def obtener_autoevaluacion():
-    """Tercer archivo: se sube o se pega su link de Drive en la barra lateral. Devuelve el dict leído o None."""
-    st.sidebar.header("Autoevaluación del CE")
-    subido = st.sidebar.file_uploader("Subir autoevaluación (.xlsx)", type=["xlsx", "xlsm"], key="auto_subido",
-                                      help="Archivo con las hojas «A-B Datos» y «Datos de métricas».")
-    link = st.sidebar.text_input("…o link de Google Drive", value=st.session_state.get("_link_auto", ""),
-                                 placeholder="https://drive.google.com/file/d/…")
-    st.session_state["_link_auto"] = link
-    try:
-        if subido:
-            return leer_autoevaluacion(subido.getvalue()), subido.name
-        if link.strip():
-            return leer_autoevaluacion(descargar_de_drive(link.strip())), "Google Drive"
-    except Exception as e:
-        st.sidebar.error(f"Autoevaluación: {e}")
-    return None, ""
 
 def mostrar_concordancia(libro, auto, nombre_archivo, codigo_ok, nombre_ok):
     if codigo_ok:
@@ -1391,14 +1418,13 @@ def main():
         return
     if not pedir_contrasena():              # paso 2: contraseña de acceso
         return
-    libro = elegir_archivo()                # paso 3: archivo .xlsx o link de Drive
+    libro, auto, nombre_auto = elegir_archivo()   # paso 3: indicadores (1) y autoevaluación (2)
     if not libro:
         return
     if libro["centro"]:
         st.markdown(f"<div class='centro'>{esc(libro['centro'])}</div>", unsafe_allow_html=True)
     consolidado = obtener_consolidado()     # verificación de datos de interés (opcional)
     verif = verificar_con_consolidado(libro, consolidado) if consolidado else None
-    auto, nombre_auto = obtener_autoevaluacion()   # tercer archivo (opcional)
     codigo_ok = False
     if auto:
         codigo_ok, nombre_ok = concordancia_autoevaluacion(libro, auto)
