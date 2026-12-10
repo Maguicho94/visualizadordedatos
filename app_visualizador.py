@@ -830,7 +830,7 @@ def pedir_contrasena():
         st.error("Contraseña incorrecta." + (f" Le quedan {restantes} intento(s)." if restantes else ""))
     return False
 
-CLAVES_ARCHIVOS = ("libro", "auto", "auto_nombre", "_resultado_horarios")
+CLAVES_ARCHIVOS = ("libro", "auto", "auto_nombre", "_resultado_horarios", "_resumen_visto")
 
 def origen_archivo(clave, con_ejemplo=False):
     """Radio «Subir archivo / Link de Google Drive» con su campo. Devuelve una función que, al llamarla,
@@ -918,13 +918,17 @@ def pedir_archivos():
 def _sincronizar(origen, destino):
     st.session_state[destino] = st.session_state[origen]
 
-def elegir_hoja(libro):
+def elegir_hoja(libro, estado=None):
     """Lista de hojas en la barra lateral y, en celulares, un selector arriba de la ficha.
-    Ambos controles están sincronizados."""
+    Ambos controles están sincronizados. Con «estado» (concordancia_por_hoja) cada hoja comparada
+    lleva ✅ si concuerda o ❌ si tiene datos sin concordancia."""
     nombres = list(libro["hojas"])
     if st.session_state.get("hoja_lateral") not in nombres:
         st.session_state["hoja_lateral"] = st.session_state["hoja_movil"] = nombres[0]
-    etiqueta = lambda n: f"{n}  ({len(libro['hojas'][n]['filas'])})"
+    estado = estado or {}
+    def marca(n):
+        return "" if n not in estado else ("❌ " if estado[n] else "✅ ")
+    etiqueta = lambda n: f"{marca(n)}{n}  ({len(libro['hojas'][n]['filas'])})"
     st.sidebar.header("Hojas del archivo")
     st.sidebar.radio("Hoja", nombres, key="hoja_lateral", label_visibility="collapsed", format_func=etiqueta,
                      on_change=_sincronizar, args=("hoja_lateral", "hoja_movil"))
@@ -1177,6 +1181,52 @@ def mostrar_datos_redactados(libro, nombre_hoja, comparacion):
                 f"Resultado de la métrica en la autoevaluación: <b>{esc(res_txt)}</b></div>", unsafe_allow_html=True)
     if horarios and not any(f[3][0] == "valor" for f in datos["filas"]):
         st.caption("Para comparar, cargue arriba los horarios del Director y del TGE (link de Drive o archivo .xlsx).")
+
+# B.3d Resumen de concordancia por hoja (marcas ✅/❌ en la lista y ventana de resumen) ----------
+def concordancia_por_hoja(libro, verif, comparacion):
+    """{hoja: [inconsistencias en texto]} solo para las hojas donde se comparó algún dato
+    (lista vacía = todo concuerda). Junta la verificación con el consolidado y la autoevaluación."""
+    resultado = {}
+    for nombre_h, t, celda, va, vc, e in (verif or {}).get("filas", []):
+        lista = resultado.setdefault(nombre_h, [])
+        if e == "dif":
+            lista.append(f"{t} (celda {celda}): Indicadores {va} · Consolidado {vc}")
+        elif e == "no_encontrado":
+            lista.append(f"{t} (celda {celda}): {vc} en el consolidado")
+    for cod, datos in (comparacion or {}).items():
+        if not datos["hoja"]:
+            continue
+        conf = datos["conf"]
+        nombre_a = "Horarios" if conf.get("horarios") else "Indicadores"
+        for etq, va, celda, ra, ea, rc, ec in datos["filas"]:
+            comparado = [ESTADOS_AUTO[x][1] for x in (ea, ec)]
+            if "ok" not in comparado and "dif" not in comparado:
+                continue                                  # sin referencia: no cuenta
+            lista = resultado.setdefault(datos["hoja"], [])
+            fuentes = [f"{n} {texto_auto(r[1], conf, True) if r[0] == 'valor' else '—'}"
+                       for n, r, x in ((nombre_a, ra, ea), ("Consolidado", rc, ec)) if ESTADOS_AUTO[x][1] == "dif"]
+            if fuentes:
+                lista.append(f"Autoevaluación «{etq}»: {texto_auto(va, conf)} · " + " · ".join(fuentes))
+    return resultado
+
+@st.dialog("Resumen de concordancia", width="large")
+def ventana_resumen(libro, estado):
+    correctas = [n for n in libro["hojas"] if n in estado and not estado[n]]
+    incorrectas = [n for n in libro["hojas"] if estado.get(n)]
+    sin_comparar = len(libro["hojas"]) - len(correctas) - len(incorrectas)
+    c1, c2, c3 = st.columns(3)
+    c1.metric("✅ Hojas correctas", len(correctas))
+    c2.metric("❌ Hojas con inconsistencias", len(incorrectas))
+    c3.metric("Hojas sin datos para comparar", sin_comparar)
+    if not incorrectas:
+        st.success("Todas las hojas comparadas concuerdan entre Indicadores, Autoevaluación y Consolidado.")
+    else:
+        st.markdown("**Hojas con inconsistencias que deben revisarse:**")
+        for n in incorrectas:
+            with st.expander(f"❌ {n} — {len(estado[n])} dato{'s' if len(estado[n]) != 1 else ''}"):
+                st.markdown("\n".join(f"- {esc(p)}" for p in estado[n]))
+    st.caption("Se comparan los datos de interés de cada hoja con el consolidado y con la autoevaluación "
+               "(si se cargaron). La hoja C4.2 se evalúa después de comparar los horarios.")
 
 # B.4 Tabla de datos (formato con pandas Styler) ------------------------------
 ERRORES_EXCEL = {"#DIV/0!", "#REF!", "#N/A", "#VALUE!", "#NAME?", "#NUM!", "#NULL!"}
@@ -1533,11 +1583,18 @@ def main():
     if auto:
         codigo_ok, nombre_ok = concordancia_autoevaluacion(libro, auto)
         mostrar_concordancia(libro, auto, nombre_auto, codigo_ok, nombre_ok)
-    nombre = elegir_hoja(libro)
-    hoja = libro["hojas"][nombre]
     def comparar():                         # None = no hay autoevaluación del mismo CE
         return (comparar_autoevaluacion(libro, auto, consolidado, st.session_state.get("_resultado_horarios"))
                 if auto and codigo_ok else None)
+    estado = concordancia_por_hoja(libro, verif, comparar()) if (verif or (auto and codigo_ok)) else {}
+    if estado:                              # resumen: se abre solo al obtener los resultados y con un botón
+        if st.sidebar.button("📋 Resumen de concordancia", use_container_width=True):
+            ventana_resumen(libro, estado)
+        elif not st.session_state.get("_resumen_visto"):
+            st.session_state["_resumen_visto"] = True
+            ventana_resumen(libro, estado)
+    nombre = elegir_hoja(libro, estado)
+    hoja = libro["hojas"][nombre]
     if verif:                               # Indicadores · Autoevaluación · Consolidado de la hoja seleccionada
         mostrar_verificacion(verif, nombre, comparar())
     es_horarios = codigo_de_hoja(nombre) == CODIGO_HOJA_HORARIOS
