@@ -680,8 +680,9 @@ def aplicar_estilos():
       .tarjeta .verif.ok {{ color:#375623; }}
       .tarjeta .verif.dif {{ color:#B42318; }}
       .tarjeta .verif.nd {{ color:{c['texto_suave']}; font-weight:400; }}
-      .tabla-verif tbody tr.dif td {{ background:#FDECEC !important; color:#B42318; font-weight:600; }}
-      .tabla-verif tbody tr.no_encontrado td {{ color:{c['texto_suave']}; font-style:italic; }}
+      .tabla-verif tbody td.v-ok {{ background:#E2EFDA !important; color:#375623; font-weight:600; }}
+      .tabla-verif tbody td.v-dif {{ background:#FDECEC !important; color:#B42318; font-weight:700; }}
+      .tabla-verif tbody td.v-nd {{ color:{c['texto_suave']}; font-style:italic; }}
       /* Datos redactados en la autoevaluación: verde = concuerda, rojo = discrepa, gris = sin referencia */
       .tarjeta.auto.concuerda {{ background:#E2EFDA; border:1px solid #A9D08E; }}
       .tarjeta.auto.discrepa {{ background:#FDECEC; border:1px solid #F1A9A0; }}
@@ -1032,35 +1033,70 @@ def obtener_consolidado():
         st.sidebar.error(f"No se pudo leer el consolidado: {e}")
         return None
 
-def mostrar_verificacion(verif, nombre_hoja):
-    """Verificación contra el consolidado SOLO de los datos de interés de la hoja seleccionada."""
+def mostrar_verificacion(verif, nombre_hoja, comparacion=None):
+    """Verificación de los datos de interés de la hoja seleccionada: valor del archivo de Indicadores,
+    lo escrito en la Autoevaluación (si se cargó y tiene un dato equivalente) y el Consolidado.
+    Autoevaluación y Consolidado se pintan de verde si coinciden con Indicadores y de rojo si no."""
     filas = [f for f in verif["filas"] if f[0] == nombre_hoja]
     if not filas:                                       # hoja sin datos de interés (anexos, descripción…)
         return
-    ok = sum(1 for f in filas if f[5] == "ok")
-    dif = sum(1 for f in filas if f[5] == "dif")
-    nd = len(filas) - ok - dif
-    if nd == len(filas):
+    # celda del archivo de Indicadores -> (valor en la autoevaluación, estado frente a Indicadores, conf)
+    cod = codigo_de_hoja(nombre_hoja)
+    datos_auto = (comparacion or {}).get(cod)
+    por_celda_auto = {}
+    if datos_auto and datos_auto["hoja"] == nombre_hoja:
+        for etq, va, celda, ra, ea, rc, ec in datos_auto["filas"]:
+            if celda:
+                por_celda_auto[celda] = (va, ea, datos_auto["conf"])
+    ok_c = sum(1 for f in filas if f[5] == "ok")
+    dif_c = sum(1 for f in filas if f[5] == "dif")
+    nd_c = len(filas) - ok_c - dif_c
+    con_auto = [por_celda_auto[f[2]] for f in filas if f[2] in por_celda_auto]
+    ok_a = sum(1 for _, e, _ in con_auto if e == "ok")
+    dif_a = sum(1 for _, e, _ in con_auto if ESTADOS_AUTO[e][1] == "dif")
+    if nd_c == len(filas):
         etiqueta = (f"⚠️ Verificación con el consolidado: el CE {verif['codigo'] or '(sin código)'} "
                     f"no aparece en esta hoja del consolidado")
-    elif dif or nd:
-        etiqueta = (f"⚠️ Verificación con el consolidado: {ok} de {len(filas)} datos de esta hoja coinciden"
-                    + (f" · {dif} diferente{'s' if dif > 1 else ''}" if dif else "")
-                    + (f" · {nd} no encontrado{'s' if nd > 1 else ''}" if nd else ""))
-    elif len(filas) == 1:
-        etiqueta = "✅ Verificación con el consolidado: el dato de esta hoja coincide"
     else:
-        etiqueta = f"✅ Verificación con el consolidado: los {len(filas)} datos de esta hoja coinciden"
-    with st.expander(etiqueta, expanded=bool(dif)):
-        nombre_estado = {"ok": "✅ Coincide", "dif": "❌ Diferente", "no_encontrado": "— No encontrado"}
-        cuerpo = "".join(
-            f"<tr class='{e}'><td>{esc(t)}</td><td>{esc(c)}</td><td>{esc(va)}</td>"
-            f"<td>{esc(vc)}</td><td>{nombre_estado[e]}</td></tr>"
-            for _, t, c, va, vc, e in filas)
+        etiqueta = (f"{'⚠️' if dif_c or nd_c or dif_a else '✅'} Verificación con el consolidado: "
+                    f"{ok_c} de {len(filas)} datos coinciden con el consolidado"
+                    + (f" · {nd_c} no encontrado{'s' if nd_c > 1 else ''}" if nd_c else ""))
+    if con_auto:
+        etiqueta += f" · {ok_a} de {len(con_auto)} con la autoevaluación"
+    elif comparacion is None:
+        etiqueta += " · autoevaluación no cargada"
+    with st.expander(etiqueta, expanded=bool(dif_c or dif_a)):
+        cuerpo = ""
+        for _, t, c, va, vc, e in filas:
+            if c in por_celda_auto:
+                v_auto, e_auto, conf = por_celda_auto[c]
+                clase_a = {"ok": "v-ok", "dif": "v-dif"}.get(ESTADOS_AUTO[e_auto][1], "v-nd")
+                celda_auto = f"<td class='{clase_a}'>{esc(texto_auto(v_auto, conf))}</td>"
+            else:
+                e_auto = None
+                celda_auto = "<td class='v-nd'>—</td>"
+            clase_c = {"ok": "v-ok", "dif": "v-dif"}.get(e, "v-nd")
+            problemas = []
+            if e == "dif":
+                problemas.append("consolidado")
+            elif e == "no_encontrado":
+                problemas.append("no está en el consolidado")
+            if e_auto and ESTADOS_AUTO[e_auto][1] == "dif":
+                problemas.append("autoevaluación")
+            if not problemas:
+                estado = "✅ Coincide"
+            elif problemas == ["no está en el consolidado"]:
+                estado = "— No está en el consolidado"
+            else:
+                estado = "❌ Diferente en " + " y ".join(p for p in problemas if p != "no está en el consolidado")
+            cuerpo += (f"<tr><td>{esc(t)}</td><td>{esc(c)}</td><td><b>{esc(va)}</b></td>{celda_auto}"
+                       f"<td class='{clase_c}'>{esc(vc)}</td><td>{estado}</td></tr>")
         st.markdown("<div class='tabla-contenedor'><table class='tabla-excel tabla-verif'><thead><tr>"
-                    "<th>Dato de interés</th><th>Celda</th><th>Archivo cargado</th>"
+                    "<th>Dato de interés</th><th>Celda</th><th>Indicadores</th><th>Autoevaluación</th>"
                     f"<th>Consolidado</th><th>Estado</th></tr></thead><tbody>{cuerpo}</tbody></table></div>",
                     unsafe_allow_html=True)
+        st.caption("Autoevaluación y Consolidado en verde = coinciden con el archivo de Indicadores; "
+                   "en rojo = no coinciden; «—» = sin dato equivalente.")
 
 # B.3c Archivo de autoevaluación (tercer archivo) ------------------------------
 ESTADOS_AUTO = {"ok": ("✅ Coincide", "ok"), "dif": ("❌ Diferente", "dif"),
@@ -1460,11 +1496,11 @@ def main():
         mostrar_concordancia(libro, auto, nombre_auto, codigo_ok, nombre_ok)
     nombre = elegir_hoja(libro)
     hoja = libro["hojas"][nombre]
-    if verif:
-        mostrar_verificacion(verif, nombre)     # solo los datos de la hoja seleccionada
     def comparar():                         # None = no hay autoevaluación del mismo CE
         return (comparar_autoevaluacion(libro, auto, consolidado, st.session_state.get("_resultado_horarios"))
                 if auto and codigo_ok else None)
+    if verif:                               # Indicadores · Autoevaluación · Consolidado de la hoja seleccionada
+        mostrar_verificacion(verif, nombre, comparar())
     es_horarios = codigo_de_hoja(nombre) == CODIGO_HOJA_HORARIOS
     mostrar_ficha(libro, hoja, verif)
     if es_horarios:                         # C4.2: contraste de horarios y luego lo redactado en la autoevaluación
