@@ -16,6 +16,7 @@ import pandas as pd
 import requests
 import streamlit as st
 from openpyxl.utils import get_column_letter, range_boundaries
+from PIL import Image, ImageDraw, ImageFont     # Pillow (viene con Streamlit): informe PNG / PDF
 
 CARPETA = os.path.dirname(os.path.abspath(__file__))
 ARCHIVO_EJEMPLO = os.path.join(CARPETA, "12345-CENTRO ESCOLAR CIPOTES- INDICADORES.xlsx")
@@ -525,6 +526,13 @@ def concordancia_autoevaluacion(libro, auto):
 # porcentaje se acepta como concordante una diferencia de hasta 0.05 puntos porcentuales.
 TOLERANCIA_PCT = 0.0005 + 1e-9                         # 0.05 % expresado como fracción (+ margen de coma flotante)
 
+# Textos con los que Indicadores/Consolidado indican que no hay dato: si la autoevaluación dejó la celda en
+# blanco, se toma como respuesta concordante (p. ej. hoja 5.5 Ejecución del plan de mejoramiento).
+TEXTOS_SIN_DATO = {"dato no disponible"}
+
+def es_sin_dato(v):
+    return isinstance(v, str) and " ".join(quitar_acentos(v).split()) in TEXTOS_SIN_DATO
+
 def estado_autoevaluacion(va, ref, escala, pct=False):
     """Compara un dato de la autoevaluación con su referencia (tipo, valor).
     Con pct=True (porcentajes) tolera hasta ±0.05 puntos porcentuales por el redondeo de la autoevaluación.
@@ -535,8 +543,8 @@ def estado_autoevaluacion(va, ref, escala, pct=False):
     vr = a_numero(vr)
     if vacio(va) and vacio(vr):
         return "sin_dato"
-    if vacio(va):
-        return "falta_auto"
+    if vacio(va):                                       # celda en blanco = respuesta válida si no hay dato
+        return "ok" if es_sin_dato(vr) else "falta_auto"
     if vacio(vr):
         return "ref_vacia"
     if es_numero(va) and es_numero(vr):
@@ -1077,15 +1085,15 @@ def preparar_verificacion(verif, nombre_hoja, comparacion=None):
         etiqueta += f" · {ok_a} de {len(con_auto)} con la autoevaluación"
     elif comparacion is None:
         etiqueta += " · autoevaluación no cargada"
-    cuerpo = ""
+    cuerpo, filas_tabla = "", []
     for _, t, c, va, vc, e in filas:
         if c in por_celda_auto:
             v_auto, e_auto, conf = por_celda_auto[c]
             clase_a = {"ok": "v-ok", "dif": "v-dif"}.get(ESTADOS_AUTO[e_auto][1], "v-nd")
-            celda_auto = f"<td class='{clase_a}'>{esc(texto_auto(v_auto, conf))}</td>"
+            texto_a = texto_auto(v_auto, conf)
         else:
-            e_auto = None
-            celda_auto = "<td class='v-nd'>—</td>"
+            e_auto, clase_a, texto_a = None, "v-nd", "—"
+        celda_auto = f"<td class='{clase_a}'>{esc(texto_a)}</td>"
         clase_c = {"ok": "v-ok", "dif": "v-dif"}.get(e, "v-nd")
         problemas = []
         if e == "dif":
@@ -1102,10 +1110,11 @@ def preparar_verificacion(verif, nombre_hoja, comparacion=None):
             estado = "❌ Diferente en " + " y ".join(p for p in problemas if p != "no está en el consolidado")
         cuerpo += (f"<tr><td>{esc(t)}</td><td>{esc(c)}</td><td><b>{esc(va)}</b></td>{celda_auto}"
                    f"<td class='{clase_c}'>{esc(vc)}</td><td>{estado}</td></tr>")
+        filas_tabla.append((t, c, va, (texto_a, clase_a), (vc, clase_c), estado))
     tabla = ("<div class='tabla-contenedor'><table class='tabla-excel tabla-verif'><thead><tr>"
              "<th>Dato de interés</th><th>Celda</th><th>Indicadores</th><th>Autoevaluación</th>"
              f"<th>Consolidado</th><th>Estado</th></tr></thead><tbody>{cuerpo}</tbody></table></div>")
-    return etiqueta, bool(dif_c or dif_a), tabla
+    return etiqueta, bool(dif_c or dif_a), tabla, filas_tabla
 
 LEYENDA_VERIFICACION = ("Autoevaluación y Consolidado en verde = coinciden con el archivo de Indicadores; "
                         "en rojo = no coinciden; «—» = sin dato equivalente.")
@@ -1115,7 +1124,7 @@ def mostrar_verificacion(verif, nombre_hoja, comparacion=None):
     cuadro = preparar_verificacion(verif, nombre_hoja, comparacion)
     if not cuadro:
         return
-    etiqueta, hay_dif, tabla = cuadro
+    etiqueta, hay_dif, tabla, _ = cuadro
     with st.expander(etiqueta, expanded=hay_dif):
         st.markdown(tabla, unsafe_allow_html=True)
         st.caption(LEYENDA_VERIFICACION)
@@ -1251,6 +1260,190 @@ def ventana_resumen(libro, estado, verif=None, comparacion=None):
                     st.caption(LEYENDA_VERIFICACION)
     st.caption("Se comparan los datos de interés de cada hoja con el consolidado y con la autoevaluación "
                "(si se cargaron). La hoja C4.2 se evalúa después de comparar los horarios.")
+    st.markdown("**Guardar los resultados**")
+    try:
+        imagen = dibujar_informe(libro, estado, verif, comparacion)
+        base = f"resumen_concordancia_{codigo_ce(libro) or 'CE'}"
+        c1, c2 = st.columns(2)
+        c1.download_button("Descargar PDF", informe_pdf(imagen), f"{base}.pdf", "application/pdf",
+                           icon=":material/picture_as_pdf:", on_click="ignore", use_container_width=True)
+        c2.download_button("Descargar imagen PNG", informe_png(imagen), f"{base}.png", "image/png",
+                           icon=":material/image:", on_click="ignore", use_container_width=True)
+    except Exception as e:
+        st.error(f"No se pudo preparar el archivo para descargar: {e}")
+
+# B.3e Informe descargable del resumen (PNG y PDF, dibujado con Pillow) ------------------------
+# Se dibuja una sola imagen larga (ancho de una hoja A4 a 150 ppp). El PNG es esa imagen; el PDF la
+# reparte en páginas A4 cortando siempre entre líneas o filas, nunca a la mitad de un texto.
+ANCHO_INFORME, ALTO_PAGINA, MARGEN_INFORME = 1240, 1754, 70
+COLORES_INFORME = {"v-ok": ("#E2EFDA", "#375623"), "v-dif": ("#FDECEC", "#B42318"), "v-nd": ("#FFFFFF", "#5B6B7C")}
+
+@st.cache_resource
+def fuente_informe(tam, negrita=False):
+    """Fuente con tildes y símbolos (DejaVu de matplotlib, del sistema o Arial); si no hay, la de Pillow."""
+    nombre = "DejaVuSans-Bold.ttf" if negrita else "DejaVuSans.ttf"
+    rutas = []
+    try:
+        import matplotlib
+        rutas.append(os.path.join(matplotlib.get_data_path(), "fonts", "ttf", nombre))
+    except Exception:
+        pass
+    rutas += [f"/usr/share/fonts/truetype/dejavu/{nombre}", nombre,
+              r"C:\Windows\Fonts\arialbd.ttf" if negrita else r"C:\Windows\Fonts\arial.ttf"]
+    for ruta in rutas:
+        try:
+            return ImageFont.truetype(ruta, tam)
+        except Exception:
+            continue
+    return ImageFont.load_default(size=tam)
+
+def texto_informe(t):
+    """Texto apto para la fuente del informe: emojis de color -> ✔ / ✖ / ⚠."""
+    t = str(t).replace("✅", "✔").replace("❌", "✖").replace("⚠️", "⚠").replace("\ufe0f", "")
+    return "".join(c for c in t if ord(c) <= 0xFFFF)
+
+class LienzoInforme:
+    def __init__(self):
+        self.img = Image.new("RGB", (ANCHO_INFORME, 4000), "white")
+        self.d = ImageDraw.Draw(self.img)
+        self.y, self.cortes = MARGEN_INFORME, [MARGEN_INFORME]
+
+    def asegurar(self, alto):
+        if self.y + alto + MARGEN_INFORME > self.img.height:
+            nueva = Image.new("RGB", (ANCHO_INFORME, max(self.img.height * 2, self.y + alto + 2000)), "white")
+            nueva.paste(self.img, (0, 0))
+            self.img, self.d = nueva, ImageDraw.Draw(nueva)
+
+    def partir(self, texto, fuente, ancho):
+        lineas = []
+        for parrafo in texto_informe(texto).split("\n"):
+            actual = ""
+            for palabra in parrafo.split(" "):
+                prueba = f"{actual} {palabra}".strip()
+                if actual and self.d.textlength(prueba, font=fuente) > ancho:
+                    lineas.append(actual)
+                    actual = palabra
+                else:
+                    actual = prueba
+            lineas.append(actual)
+        return lineas
+
+    def texto(self, texto, tam=20, color="#1E2A38", negrita=False, sangria=0, despues=6):
+        fuente = fuente_informe(tam, negrita)
+        alto = int(tam * 1.35)
+        for linea in self.partir(texto, fuente, ANCHO_INFORME - 2 * MARGEN_INFORME - sangria):
+            self.asegurar(alto)
+            self.d.text((MARGEN_INFORME + sangria, self.y), linea, font=fuente, fill=color)
+            self.y += alto
+            self.cortes.append(self.y)
+        self.y += despues
+
+    def banda(self, titulo, subtitulo):
+        self.asegurar(110)
+        self.d.rounded_rectangle((MARGEN_INFORME, self.y, ANCHO_INFORME - MARGEN_INFORME, self.y + 100), 12,
+                                 fill=COLORES["primario"])
+        self.d.text((MARGEN_INFORME + 22, self.y + 16), texto_informe(titulo), font=fuente_informe(32, True), fill="white")
+        self.d.text((MARGEN_INFORME + 22, self.y + 62), texto_informe(subtitulo), font=fuente_informe(18),
+                    fill=COLORES["primario_claro"])
+        self.y += 118
+        self.cortes.append(self.y)
+
+    def totales(self, cajas):
+        ancho = (ANCHO_INFORME - 2 * MARGEN_INFORME - 20 * (len(cajas) - 1)) / len(cajas)
+        self.asegurar(110)
+        for k, (titulo, valor, fondo, color) in enumerate(cajas):
+            x = MARGEN_INFORME + k * (ancho + 20)
+            self.d.rounded_rectangle((x, self.y, x + ancho, self.y + 100), 10, fill=fondo)
+            self.d.text((x + ancho / 2, self.y + 28), texto_informe(titulo), font=fuente_informe(18, True),
+                        fill=color, anchor="mm")
+            self.d.text((x + ancho / 2, self.y + 68), str(valor), font=fuente_informe(38, True), fill=color, anchor="mm")
+        self.y += 120
+        self.cortes.append(self.y)
+
+    def fila(self, celdas, anchos, fondos=None, colores=None, negrita=False, tam=16):
+        """Fila de tabla: celdas con salto de línea, todas del alto de la más alta."""
+        fuente = fuente_informe(tam, negrita)
+        alto_linea, pad = int(tam * 1.3), 7
+        partes = [self.partir(t, fuente, w - 2 * pad) for t, w in zip(celdas, anchos)]
+        alto = max(len(p) for p in partes) * alto_linea + 2 * pad
+        self.asegurar(alto)
+        x = MARGEN_INFORME
+        for k, (lineas, w) in enumerate(zip(partes, anchos)):
+            self.d.rectangle((x, self.y, x + w, self.y + alto), fill=(fondos or {}).get(k, "white"), outline="#C9D3DF")
+            for i, linea in enumerate(lineas):
+                self.d.text((x + pad, self.y + pad + i * alto_linea), linea, font=fuente,
+                            fill=(colores or {}).get(k, "#1E2A38"))
+            x += w
+        self.y += alto
+        self.cortes.append(self.y)
+
+    def imagen(self):
+        return self.img.crop((0, 0, ANCHO_INFORME, self.y + MARGEN_INFORME))
+
+def dibujar_informe(libro, estado, verif, comparacion):
+    """Imagen (Pillow) con el resumen de concordancia completo."""
+    correctas = [n for n in libro["hojas"] if n in estado and not estado[n]]
+    incorrectas = [n for n in libro["hojas"] if estado.get(n)]
+    sin_comparar = len(libro["hojas"]) - len(correctas) - len(incorrectas)
+    lz = LienzoInforme()
+    lz.banda("Resumen de concordancia", "Ejercitación modelada y autónoma: Autoevaluación · Diagnóstico de directores")
+    lz.texto(libro["centro"] or "Centro escolar sin identificar", 22, COLORES["primario"], True, despues=2)
+    lz.texto(f"Indicadores: {libro['ruta']}  ·  Autoevaluación: {st.session_state.get('auto_nombre') or 'no cargada'}"
+             f"  ·  Consolidado: {'cargado' if verif else 'no cargado'}", 16, COLORES["texto_suave"], despues=2)
+    lz.texto(f"Generado el {dt.datetime.now().strftime('%d/%m/%Y %H:%M')}", 16, COLORES["texto_suave"], despues=14)
+    lz.totales([("✔ Hojas correctas", len(correctas), "#E2EFDA", "#375623"),
+                ("✖ Hojas con inconsistencias", len(incorrectas), "#FDECEC", "#B42318"),
+                ("Hojas sin datos para comparar", sin_comparar, "#F2F4F7", COLORES["texto_suave"])])
+    if not incorrectas:
+        lz.texto("Todas las hojas comparadas concuerdan entre Indicadores, Autoevaluación y Consolidado.",
+                 20, "#375623", True)
+    else:
+        lz.texto("Hojas con inconsistencias que deben revisarse:", 24, COLORES["primario"], True, despues=10)
+        util = ANCHO_INFORME - 2 * MARGEN_INFORME
+        anchos = [int(util * p) for p in (0.30, 0.07, 0.13, 0.15, 0.13)]
+        anchos.append(util - sum(anchos))
+        for n in incorrectas:
+            lz.texto(f"✖ {n} — {len(estado[n])} dato{'s' if len(estado[n]) != 1 else ''}", 21, "#B42318", True, despues=4)
+            for p in estado[n]:
+                lz.texto(f"•  {p}", 17, sangria=18, despues=2)
+            cuadro = preparar_verificacion(verif, n, comparacion)
+            if cuadro:
+                lz.y += 6
+                lz.texto(cuadro[0], 16, COLORES["primario"], True, despues=4)
+                cab = ["Dato de interés", "Celda", "Indicadores", "Autoevaluación", "Consolidado", "Estado"]
+                lz.fila(cab, anchos, {k: COLORES["primario"] for k in range(6)}, {k: "white" for k in range(6)}, True)
+                for t, c, va, (ta, ca), (tc, cc), est in cuadro[3]:
+                    fondos = {3: COLORES_INFORME[ca][0], 4: COLORES_INFORME[cc][0]}
+                    colores = {3: COLORES_INFORME[ca][1], 4: COLORES_INFORME[cc][1],
+                               5: "#B42318" if "❌" in est else "#1E2A38"}
+                    lz.fila([t, c, va, ta, tc, est], anchos, fondos, colores)
+            lz.y += 18
+    if correctas:
+        lz.texto("Hojas correctas:", 20, "#375623", True, despues=2)
+        lz.texto(" · ".join(correctas), 16, despues=10)
+    lz.texto(LEYENDA_VERIFICACION + " La hoja C4.2 se evalúa después de comparar los horarios.",
+             14, COLORES["texto_suave"])
+    return lz.imagen(), lz.cortes
+
+def informe_png(informe):
+    buf = io.BytesIO()
+    informe[0].save(buf, "PNG", optimize=True)
+    return buf.getvalue()
+
+def informe_pdf(informe):
+    """Reparte la imagen en páginas A4 cortando en los límites de línea/fila guardados."""
+    img, cortes = informe
+    util, paginas, inicio = ALTO_PAGINA - 2 * MARGEN_INFORME, [], MARGEN_INFORME
+    fin_total = img.height - MARGEN_INFORME
+    while inicio < fin_total:
+        fin = max((c for c in cortes if inicio < c <= inicio + util), default=min(inicio + util, fin_total))
+        pagina = Image.new("RGB", (ANCHO_INFORME, ALTO_PAGINA), "white")
+        pagina.paste(img.crop((0, inicio, ANCHO_INFORME, fin + 1)), (0, MARGEN_INFORME))   # +1: borde inferior
+        paginas.append(pagina)
+        inicio = fin
+    buf = io.BytesIO()
+    paginas[0].save(buf, "PDF", save_all=True, append_images=paginas[1:], resolution=150)
+    return buf.getvalue()
 
 # B.4 Tabla de datos (formato con pandas Styler) ------------------------------
 ERRORES_EXCEL = {"#DIV/0!", "#REF!", "#N/A", "#VALUE!", "#NAME?", "#NUM!", "#NULL!"}
