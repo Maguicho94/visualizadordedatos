@@ -539,6 +539,11 @@ def estado_autoevaluacion(va, ref, escala):
         return "ok" if abs(va - vr) <= 5.1e-5 * max(1, abs(vr)) else "dif"   # tolera redondeo a 4 decimales
     return "ok" if valores_iguales(va, vr) else "dif"
 
+def hoja_de_indicador(libro, cod):
+    """Hoja principal de un indicador (p. ej. C1.2 -> «C 1.2 Porcentaje de Aciertos»), sin los anexos."""
+    candidatas = [n for n in libro["hojas"] if codigo_de_hoja(n) == cod and "anexo" not in quitar_acentos(n)]
+    return next((n for n in candidatas if n in DATOS_INTERES), candidatas[0] if candidatas else None)
+
 def comparar_autoevaluacion(libro, auto, consolidado, horarios):
     """{código: {"hoja", "titulo", "estado_dato", "resultado", "conf", "filas": [(etiqueta, valor auto, celda,
     ref archivo, estado archivo, ref consolidado, estado consolidado)]}}. ref = (tipo, valor)."""
@@ -548,8 +553,7 @@ def comparar_autoevaluacion(libro, auto, consolidado, horarios):
         ind = auto["indicadores"].get(cod)
         if not ind:
             continue
-        candidatas = [n for n in libro["hojas"] if codigo_de_hoja(n) == cod and "anexo" not in quitar_acentos(n)]
-        nombre_hoja = next((n for n in candidatas if n in DATOS_INTERES), candidatas[0] if candidatas else None)
+        nombre_hoja = hoja_de_indicador(libro, cod)
         hoja = libro["hojas"].get(nombre_hoja) if nombre_hoja else None
         tabla = consolidado.get(nombre_hoja) if consolidado and nombre_hoja else None
         pos, fila_con = ubicar_ce(hoja["grid"], tabla, codigo) if hoja else (None, None)
@@ -678,9 +682,22 @@ def aplicar_estilos():
       .tarjeta .verif.nd {{ color:{c['texto_suave']}; font-weight:400; }}
       .tabla-verif tbody tr.dif td {{ background:#FDECEC !important; color:#B42318; font-weight:600; }}
       .tabla-verif tbody tr.no_encontrado td {{ color:{c['texto_suave']}; font-style:italic; }}
-      .tabla-auto td.est-ok {{ color:#375623; font-weight:600; }}
-      .tabla-auto td.est-dif {{ color:#B42318; font-weight:700; background:#FDECEC !important; }}
-      .tabla-auto td.est-nd {{ color:{c['texto_suave']}; font-style:italic; }}
+      /* Datos redactados en la autoevaluación: verde = concuerda, rojo = discrepa, gris = sin referencia */
+      .tarjeta.auto.concuerda {{ background:#E2EFDA; border:1px solid #A9D08E; }}
+      .tarjeta.auto.discrepa {{ background:#FDECEC; border:1px solid #F1A9A0; }}
+      .tarjeta.auto.discrepa .v {{ color:#B42318; }}
+      .tarjeta.auto.sinref {{ background:#F2F4F7; border:1px solid #D5DEE8; }}
+      .tarjeta.auto.sinref .v {{ color:{c['texto_suave']}; }}
+      .tarjeta .ref {{ font-size:0.7rem; margin-top:2px; }}
+      .tarjeta .ref.ok {{ color:#375623; font-weight:700; }}
+      .tarjeta .ref.dif {{ color:#B42318; font-weight:700; }}
+      .tarjeta .ref.nd {{ color:{c['texto_suave']}; font-style:italic; }}
+      .leyenda-auto {{ font-size:0.78rem; color:{c['texto_suave']}; margin:-6px 0 14px; }}
+      .leyenda-auto .cuadro {{ display:inline-block; width:11px; height:11px; border-radius:2px;
+                               margin:0 3px -1px 8px; }}
+      .leyenda-auto .cuadro.concuerda {{ background:#E2EFDA; border:1px solid #A9D08E; }}
+      .leyenda-auto .cuadro.discrepa {{ background:#FDECEC; border:1px solid #F1A9A0; }}
+      .leyenda-auto .cuadro.sinref {{ background:#F2F4F7; border:1px solid #D5DEE8; }}
 
       /* Comparación de horarios (C4.2) */
       .horario-titulo {{ color:{c['primario']}; font-weight:700; font-size:0.95rem; margin:4px 0; }}
@@ -1074,44 +1091,56 @@ def texto_auto(v, conf, es_referencia=False):
         return formatear(round(frac * 100, 2)) + " %"
     return formatear(v)
 
-def mostrar_autoevaluacion_hoja(comparacion, nombre_hoja):
-    """Comparación de la autoevaluación con el archivo del CE y el consolidado, solo de la hoja seleccionada."""
-    cod, datos = next(((k, d) for k, d in comparacion.items() if d["hoja"] == nombre_hoja), (None, None))
-    if not datos:
+def linea_referencia(nombre_ref, ref, estado, conf):
+    """Línea dentro de la tarjeta: «Indicadores: ✔ 78» / «Consolidado: ✖ 80» / «Consolidado: sin equivalente»."""
+    texto_ref = texto_auto(ref[1], conf, True) if ref[0] == "valor" else ""
+    if estado == "ok":
+        return f"<div class='ref ok'>{nombre_ref}: ✔ {esc(texto_ref)}</div>"
+    if ESTADOS_AUTO[estado][1] == "dif":
+        return f"<div class='ref dif'>{nombre_ref}: ✖ {esc(texto_ref or '—')}</div>"
+    textos = {"sin_dato": "sin dato en ninguno", "ref_vacia": "sin dato", "sin_ref": "sin equivalente",
+              "no_cargado": "no cargado", "no_encontrado": "CE no encontrado"}
+    return f"<div class='ref nd'>{nombre_ref}: {textos.get(estado, estado)}</div>"
+
+def mostrar_datos_redactados(libro, nombre_hoja, comparacion):
+    """Bajo «Datos de interés»: datos que el equipo directivo escribió en la autoevaluación («Datos de
+    métricas») para el indicador de la hoja, en tarjetas verdes (concuerdan con el archivo de indicadores
+    y el consolidado), rojas (alguna discrepancia) o grises (sin referencia para comparar)."""
+    cod = codigo_de_hoja(nombre_hoja)
+    if cod not in MAPA_AUTOEVALUACION or hoja_de_indicador(libro, cod) != nombre_hoja:
         return
-    filas, conf = datos["filas"], datos["conf"]
-    comparables = {"ok", "dif", "falta_auto"}             # estados en los que sí hubo con qué comparar
-    def resumen(i, referencia):
-        n = sum(1 for f in filas if f[i] in comparables)
-        ok = sum(1 for f in filas if f[i] == "ok")
-        return f"{ok} de {n} coinciden con {referencia}" if n else f"sin datos para comparar con {referencia}"
-    dif = sum(1 for f in filas if ESTADOS_AUTO[f[4]][1] == "dif" or ESTADOS_AUTO[f[6]][1] == "dif")
-    hay_comparacion = any(f[4] in comparables or f[6] in comparables for f in filas)
-    icono = "⚠️" if dif else ("✅" if hay_comparacion else "ℹ️")
-    if conf.get("horarios"):
-        etiqueta = f"{icono} Autoevaluación {cod}: {resumen(4, 'la comparación de horarios')}"
-    else:
-        etiqueta = (f"{icono} Autoevaluación {cod}: {resumen(4, 'el archivo del CE')} · "
-                    f"{resumen(6, 'el consolidado')}")
-    with st.expander(etiqueta, expanded=bool(dif)):
-        cuerpo = ""
-        for etq, va, celda, ra, ea, rc, ec in filas:
-            cuerpo += (f"<tr><td>{esc(etq)}</td><td><b>{esc(texto_auto(va, conf))}</b></td><td>{esc(celda or '—')}</td>"
-                       f"<td>{esc(texto_auto(ra[1], conf, True) if ra[0] == 'valor' else '—')}</td>"
-                       f"<td class='est-{ESTADOS_AUTO[ea][1]}'>{ESTADOS_AUTO[ea][0]}</td>"
-                       f"<td>{esc(texto_auto(rc[1], conf, True) if rc[0] == 'valor' else '—')}</td>"
-                       f"<td class='est-{ESTADOS_AUTO[ec][1]}'>{ESTADOS_AUTO[ec][0]}</td></tr>")
-        st.markdown("<div class='tabla-contenedor'><table class='tabla-excel tabla-auto'><thead><tr>"
-                    "<th>Dato en la autoevaluación</th><th>Autoevaluación</th><th>Celda</th>"
-                    f"<th>{'Comparación de horarios' if conf.get('horarios') else 'Archivo del CE'}</th><th>Estado</th>"
-                    f"<th>Consolidado</th><th>Estado</th></tr></thead><tbody>{cuerpo}</tbody></table></div>",
-                    unsafe_allow_html=True)
-        if conf.get("horarios") and not any(f[3][0] == "valor" for f in filas):
-            st.caption("Para comparar, pegue arriba los links de los horarios del Director y del TGE.")
-        res = datos["resultado"]
-        res_txt = (formatear(round(res * 100, 2)) + " %") if es_numero(res) else (formatear(res) or "—")
-        st.caption(f"{cod} · {datos['titulo']}  ·  Estado del dato: {datos['estado_dato'] or '—'}  ·  "
-                   f"Resultado de la métrica en la autoevaluación: {res_txt}")
+    st.markdown("<div class='interes-titulo'>Datos redactados por el equipo directivo en la autoevaluación "
+                "(hoja «Datos de métricas»)</div>", unsafe_allow_html=True)
+    datos = (comparacion or {}).get(cod)
+    if not datos:
+        aviso = ("No se cargó la autoevaluación del Centro Escolar (paso 3, punto 2). Use «Cambiar archivos» "
+                 "en la barra lateral para agregarla." if comparacion is None else
+                 f"La autoevaluación no trae datos para {cod}.")
+        st.markdown(f"<div class='pendiente'>{aviso}</div>", unsafe_allow_html=True)
+        return
+    conf, horarios = datos["conf"], datos["conf"].get("horarios")
+    nombre_a = "Horarios" if horarios else "Indicadores"
+    tarjetas = ""
+    for etq, va, celda, ra, ea, rc, ec in datos["filas"]:
+        clases = {ESTADOS_AUTO[ea][1], ESTADOS_AUTO[ec][1]}
+        color = "discrepa" if "dif" in clases else ("concuerda" if "ok" in clases else "sinref")
+        refs = linea_referencia(nombre_a, ra, ea, conf)
+        if not horarios:
+            refs += linea_referencia("Consolidado", rc, ec, conf)
+        valor = texto_auto(va, conf)
+        tarjetas += (f"<div class='tarjeta auto {color}'><div class='t'>{esc(etq)}</div>"
+                     f"<div class='v{' largo' if len(valor) > 14 else ''}'>{esc(valor)}</div>"
+                     f"<div class='c'>{'celda ' + esc(celda) if celda and not horarios else 'sin celda equivalente' if not horarios else 'comparación de horarios'}</div>"
+                     f"{refs}</div>")
+    st.markdown(f"<div class='tarjetas'>{tarjetas}</div>", unsafe_allow_html=True)
+    res = datos["resultado"]
+    res_txt = (formatear(round(res * 100, 2)) + " %") if es_numero(res) else (formatear(res) or "—")
+    st.markdown(f"<div class='leyenda-auto'><span class='cuadro concuerda'></span>concuerda "
+                f"<span class='cuadro discrepa'></span>discrepa <span class='cuadro sinref'></span>sin referencia"
+                f" &nbsp;·&nbsp; Estado del dato: <b>{esc(datos['estado_dato'] or '—')}</b> &nbsp;·&nbsp; "
+                f"Resultado de la métrica en la autoevaluación: <b>{esc(res_txt)}</b></div>", unsafe_allow_html=True)
+    if horarios and not any(f[3][0] == "valor" for f in datos["filas"]):
+        st.caption("Para comparar, pegue arriba los links de los horarios del Director y del TGE.")
 
 # B.4 Tabla de datos (formato con pandas Styler) ------------------------------
 ERRORES_EXCEL = {"#DIV/0!", "#REF!", "#N/A", "#VALUE!", "#NAME?", "#NUM!", "#NULL!"}
@@ -1433,13 +1462,14 @@ def main():
     hoja = libro["hojas"][nombre]
     if verif:
         mostrar_verificacion(verif, nombre)     # solo los datos de la hoja seleccionada
+    def comparar():                         # None = no hay autoevaluación del mismo CE
+        return (comparar_autoevaluacion(libro, auto, consolidado, st.session_state.get("_resultado_horarios"))
+                if auto and codigo_ok else None)
+    es_horarios = codigo_de_hoja(nombre) == CODIGO_HOJA_HORARIOS
     mostrar_ficha(libro, hoja, verif)
-    if codigo_de_hoja(nombre) == CODIGO_HOJA_HORARIOS:   # C4.2: contraste de horarios antes de la tabla
+    if es_horarios:                         # C4.2: contraste de horarios y luego lo redactado en la autoevaluación
         mostrar_comparacion_horarios()
-    if auto and codigo_ok:                  # solo si la autoevaluación es del mismo CE
-        comparacion = comparar_autoevaluacion(libro, auto, consolidado,
-                                              st.session_state.get("_resultado_horarios"))
-        mostrar_autoevaluacion_hoja(comparacion, nombre)
+    mostrar_datos_redactados(libro, nombre, comparar())   # bajo «Datos de interés» (en C4.2, bajo los horarios)
     mostrar_tabla(hoja)
 
 main()
