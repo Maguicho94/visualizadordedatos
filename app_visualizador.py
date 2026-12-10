@@ -521,8 +521,13 @@ def concordancia_autoevaluacion(libro, auto):
                                        or nombre_libro in nombre_auto)
     return codigo_ok, nombre_ok
 
-def estado_autoevaluacion(va, ref, escala):
+# El Excel de autoevaluación redondea los porcentajes (p. ej. 56.25 % -> 56.3 %): en los datos de
+# porcentaje se acepta como concordante una diferencia de hasta 0.05 puntos porcentuales.
+TOLERANCIA_PCT = 0.0005 + 1e-9                         # 0.05 % expresado como fracción (+ margen de coma flotante)
+
+def estado_autoevaluacion(va, ref, escala, pct=False):
     """Compara un dato de la autoevaluación con su referencia (tipo, valor).
+    Con pct=True (porcentajes) tolera hasta ±0.05 puntos porcentuales por el redondeo de la autoevaluación.
     Estados: ok | dif | sin_dato | falta_auto | ref_vacia | sin_ref | no_cargado | no_encontrado."""
     tipo, vr = ref
     if tipo != "valor":
@@ -536,7 +541,8 @@ def estado_autoevaluacion(va, ref, escala):
         return "ref_vacia"
     if es_numero(va) and es_numero(vr):
         vr = vr / escala
-        return "ok" if abs(va - vr) <= 5.1e-5 * max(1, abs(vr)) else "dif"   # tolera redondeo a 4 decimales
+        tolerancia = TOLERANCIA_PCT if pct else 5.1e-5 * max(1, abs(vr))   # conteos: redondeo a 4 decimales
+        return "ok" if abs(va - vr) <= tolerancia else "dif"
     return "ok" if valores_iguales(va, vr) else "dif"
 
 def hoja_de_indicador(libro, cod):
@@ -576,8 +582,9 @@ def comparar_autoevaluacion(libro, auto, consolidado, horarios):
                         ref_c = ("no_encontrado", None)
                     else:
                         ref_c = ("valor", valor_tabla(tabla, pos, fila_con, f, c))
-            filas.append((etiqueta, va, celda, ref_a, estado_autoevaluacion(va, ref_a, escala),
-                          ref_c, estado_autoevaluacion(va, ref_c, escala)))
+            pct = bool(conf.get("pct"))
+            filas.append((etiqueta, va, celda, ref_a, estado_autoevaluacion(va, ref_a, escala, pct),
+                          ref_c, estado_autoevaluacion(va, ref_c, escala, pct)))
         resultado[cod] = {"hoja": nombre_hoja, "titulo": ind["titulo"], "estado_dato": ind["estado"],
                           "resultado": ind["resultado"], "conf": conf, "filas": filas}
     return resultado
