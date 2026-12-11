@@ -497,19 +497,24 @@ def leer_autoevaluacion(contenido):
                          "¿Es un archivo de autoevaluación?")
     nombre = formatear(valor_junto_a(ws_ab, "nombre del ce", "B5"))
     codigo = formatear(valor_junto_a(ws_ab, "codigo de infraestructura", "D5")).replace(" ", "").split(".")[0]
-    indicadores, actual = {}, None
-    for a, b, c, d, *_ in ws_m.iter_rows(min_col=1, max_col=5, values_only=True):
+    indicadores, actual, metricas = {}, None, {}
+    for n_fila, (a, b, c, d, *_) in enumerate(ws_m.iter_rows(min_col=1, max_col=5, values_only=True), start=1):
+        metricas[n_fila] = [a, b, c, d]                          # columnas A–D (para la muestra visual)
         cod = formatear(a)
         if re.fullmatch(r"C\d\.\d", cod):                      # inicio de bloque: C1.1, C1.2, …
-            actual = {"titulo": formatear(b), "estado": formatear(d), "resultado": None, "datos": []}
+            actual = {"titulo": formatear(b), "estado": formatear(d), "resultado": None, "datos": [],
+                      "filas_datos": [], "fila_inicio": n_fila, "fila_fin": n_fila}
             indicadores[cod] = actual
         elif actual is not None and not vacio(b):
+            actual["fila_fin"] = n_fila
             if quitar_acentos(formatear(b)).startswith("resultado de la metrica"):
                 actual["resultado"] = a_numero(c)
                 actual = None                                    # fin del bloque
             else:
                 actual["datos"].append((formatear(b), a_numero(c)))
-    return {"nombre": nombre, "codigo": codigo, "indicadores": indicadores}
+                actual["filas_datos"].append(n_fila)             # el valor está en la columna C de esta fila
+    return {"nombre": nombre, "codigo": codigo, "indicadores": indicadores,
+            "hoja_metricas": ws_m.title, "metricas": metricas}
 
 def concordancia_autoevaluacion(libro, auto):
     """(código coincide, nombre coincide). Sin coincidencia de código no se compara nada."""
@@ -698,6 +703,17 @@ def aplicar_estilos():
       .tabla-verif tbody td.v-ok {{ background:#E2EFDA !important; color:#375623; font-weight:600; }}
       .tabla-verif tbody td.v-dif {{ background:#FDECEC !important; color:#B42318; font-weight:700; }}
       .tabla-verif tbody td.v-nd {{ color:{c['texto_suave']}; font-style:italic; }}
+      /* Ubicación por fuente y muestra visual (resumen de concordancia) */
+      .ubic-titulo {{ color:{c['primario']}; font-weight:700; font-size:0.92rem; margin:10px 0 4px; }}
+      .muestra-titulo {{ color:{c['primario']}; font-weight:700; font-size:0.8rem; margin:2px 0 3px; }}
+      .muestra-titulo span {{ color:{c['texto_suave']}; font-weight:400; }}
+      .muestra-cont {{ overflow-x:auto; margin-bottom:8px; }}
+      .muestra {{ border-collapse:collapse; font-size:0.72rem; color:{c['texto']}; background:white; }}
+      .muestra th {{ background:#EEF3F9; color:{c['texto_suave']}; font-weight:600; padding:2px 6px;
+                     border:1px solid #C9D3DF; text-align:center; }}
+      .muestra td {{ border:1px solid #D5DEE8; padding:2px 6px; max-width:160px; white-space:nowrap;
+                     overflow:hidden; text-overflow:ellipsis; }}
+      .muestra td.foco {{ background:#FFF2CC; outline:2px solid #B42318; outline-offset:-2px; font-weight:700; }}
       /* Datos redactados en la autoevaluación: verde = concuerda, rojo = discrepa, gris = sin referencia */
       .tarjeta.auto.concuerda {{ background:#E2EFDA; border:1px solid #A9D08E; }}
       .tarjeta.auto.discrepa {{ background:#FDECEC; border:1px solid #F1A9A0; }}
@@ -1257,8 +1273,150 @@ def correccion_autoevaluacion(cod, etq, va, conf, nombre_a, ra, ea, rc, ec):
     return (f"Corregir en la autoevaluación (hoja «Datos de métricas», {cod}) «{etq}»: "
             f"{escrito} → {debe}.")
 
+# B.3f Ubicación exacta de cada dato con inconsistencia (por fuente) y muestra visual ------------
+def recortar(v, n=34):
+    t = " ".join(formatear(v).split())
+    return t if len(t) <= n else t[:n - 1] + "…"
+
+def muestra_celdas(valor, filas, columnas, foco):
+    """Recorte tipo Excel: {"cols": [letras], "filas": [(n° de fila, [textos])], "foco": (fila, letra)}.
+    valor(fila, col) entrega el valor de la celda (fila y columna desde 1)."""
+    return {"cols": [get_column_letter(c) for c in columnas],
+            "filas": [(f, [recortar(valor(f, c)) for c in columnas]) for f in filas], "foco": foco}
+
+def columnas_alrededor(c, extra=None, max_col=None, ancho=2):
+    cols = set(range(max(1, c - ancho), c + ancho + 1))
+    if extra:
+        cols.add(extra)
+    return sorted(x for x in cols if not max_col or x <= max_col)
+
+def ubicaciones_hoja(libro, nombre_hoja, verif, comparacion, consolidado, auto):
+    """Para cada dato con inconsistencia de la hoja: dónde está en cada fuente y un recorte visual.
+    [{"titulo", "fuentes": [(fuente, archivo · hoja, fila, columna, celda, valor, clase)],
+      "muestras": [(fuente, subtítulo, recorte)]}]"""
+    hoja = libro["hojas"].get(nombre_hoja)
+    if not hoja:
+        return []
+    cod, codigo = codigo_de_hoja(nombre_hoja), codigo_ce(libro)
+    grid, conf_di = hoja["grid"], DATOS_INTERES.get(nombre_hoja, {})
+    tabla = (consolidado or {}).get(nombre_hoja)
+    pos, fila_con = ubicar_ce(grid, tabla, codigo)
+    clase = {"ok": "v-ok", "dif": "v-dif"}
+    # datos de la verificación con el consolidado y de la autoevaluación, por celda del archivo de Indicadores
+    orden, titulos, est_con, val_con = [], {}, {}, {}
+    for h, t, c, va, vc, e in (verif or {}).get("filas", []):
+        if h == nombre_hoja:
+            titulos[c], est_con[c], val_con[c] = t, e, vc
+            if e in ("dif", "no_encontrado"):
+                orden.append(c)
+    datos_auto = (comparacion or {}).get(cod)
+    if not datos_auto or datos_auto["hoja"] != nombre_hoja:
+        datos_auto = None
+    por_celda_auto = {}
+    if datos_auto:
+        for k, (etq, va, celda, ra, ea, rc, ec) in enumerate(datos_auto["filas"]):
+            clave = celda or f"#{k}"
+            por_celda_auto[clave] = (k, etq, va, ea, ec)
+            if "dif" in (ESTADOS_AUTO[ea][1], ESTADOS_AUTO[ec][1]) and clave not in orden:
+                orden.append(clave)
+    ind_auto = (auto or {}).get("indicadores", {}).get(cod, {})
+    resultado = []
+    for clave in orden:
+        fuentes, muestras = [], []
+        es_celda = bool(re.fullmatch(r"[A-Z]{1,3}\d+", clave))
+        k_auto = por_celda_auto.get(clave)
+        titulo = titulos.get(clave) or (k_auto[1] if k_auto else clave)
+        if k_auto and titulos.get(clave):
+            titulo += f" — en la autoevaluación: «{k_auto[1]}»"
+        # 1) Indicadores
+        if es_celda:
+            (f, c), = celdas_de_rango(clave)
+            letra = get_column_letter(c)
+            valor = texto_valor(valor_grid(grid, f, c), *formato_dato(conf_di, clave)) or "—"
+            fuentes.append(("Indicadores", f"{libro['ruta']} · hoja «{nombre_hoja}»", f, letra, clave, valor, "ref"))
+            h_enc = hoja["fila_encabezado"]
+            filas = sorted({h_enc, f - 1, f} - {0}) if f - 1 > h_enc else sorted({h_enc, f})
+            cols = columnas_alrededor(c, pos[1] + 1 if pos else None, len(grid[0]))
+            muestras.append(("Indicadores", f"hoja «{nombre_hoja}»",
+                             muestra_celdas(lambda r, cc: valor_grid(grid, r, cc), filas, cols, (f, letra))))
+        elif clave == "horarios":
+            fuentes.append(("Horarios", "Comparación de horarios Director vs TGE (hoja C4.2)", "—", "—", "—",
+                            texto_auto(datos_auto["filas"][k_auto[0]][3][1], datos_auto["conf"], True)
+                            if k_auto and datos_auto["filas"][k_auto[0]][3][0] == "valor" else "—", "ref"))
+        # 2) Autoevaluación
+        if k_auto:
+            k, etq, va, ea, ec = k_auto
+            filas_datos = ind_auto.get("filas_datos", [])
+            hoja_m = (auto or {}).get("hoja_metricas", "Datos de métricas")
+            if k < len(filas_datos):
+                fa = filas_datos[k]
+                fuentes.append(("Autoevaluación", f"{st.session_state.get('auto_nombre') or 'autoevaluación'} · "
+                                f"hoja «{hoja_m}», bloque {cod}", fa, "C", f"C{fa}",
+                                texto_auto(va, datos_auto["conf"]), clase.get(ESTADOS_AUTO[ea][1], "v-nd")))
+                metricas = auto.get("metricas", {})
+                ini, fin = ind_auto.get("fila_inicio", fa), ind_auto.get("fila_fin", fa)
+                filas = sorted({ini} | set(range(max(ini, fa - 3), min(fin, fa + 3) + 1)))
+                muestras.append(("Autoevaluación", f"hoja «{hoja_m}», bloque {cod}",
+                                 muestra_celdas(lambda r, cc: (metricas.get(r) or [None] * 4)[cc - 1],
+                                                filas, [1, 2, 3, 4], (fa, "C"))))
+        # 3) Consolidado
+        if es_celda and tabla and fila_con is not None:
+            (f, c), = celdas_de_rango(clave)
+            fr = fila_con + (f - 1 - pos[0]) + 1                 # fila en el Excel del consolidado
+            letra = get_column_letter(c)
+            valor = val_con.get(clave) or texto_valor(valor_tabla(tabla, pos, fila_con, f, c),
+                                                      *formato_dato(conf_di, clave)) or "—"
+            fuentes.append(("Consolidado", f"consolidado · hoja «{nombre_hoja}»", fr, letra, clave[:len(letra)] + str(fr),
+                            valor, clase.get(est_con.get(clave), "v-nd")))
+            h_enc = hoja["fila_encabezado"]
+            def valor_con(r, cc):
+                return tabla[r - 1][cc - 1] if 0 < r <= len(tabla) and cc - 1 < len(tabla[r - 1]) else None
+            muestras.append(("Consolidado", f"hoja «{nombre_hoja}» (fila del CE {codigo})",
+                             muestra_celdas(valor_con, [h_enc, fr], columnas_alrededor(c, pos[1] + 1),
+                                            (fr, letra))))
+        elif es_celda and tabla is not None:
+            fuentes.append(("Consolidado", f"consolidado · hoja «{nombre_hoja}»", "—", "—", "—",
+                            "CE no encontrado", "v-nd"))
+        resultado.append({"titulo": titulo, "fuentes": fuentes, "muestras": muestras})
+    return resultado
+
+def html_ubicaciones(item):
+    filas = "".join(
+        f"<tr><td><b>{esc(fu)}</b></td><td>{esc(ar)}</td><td>{esc(fi)}</td><td>{esc(co)}</td>"
+        f"<td><b>{esc(ce)}</b></td><td class='{'' if cl == 'ref' else cl}'>"
+        f"{'<b>' + esc(va) + '</b>' if cl == 'ref' else esc(va)}</td></tr>"
+        for fu, ar, fi, co, ce, va, cl in item["fuentes"])
+    return ("<div class='tabla-contenedor'><table class='tabla-excel tabla-verif'><thead><tr><th>Fuente</th>"
+            "<th>Archivo y hoja</th><th>Fila</th><th>Columna</th><th>Celda</th><th>Valor</th></tr></thead>"
+            f"<tbody>{filas}</tbody></table></div>")
+
+def html_muestra(m):
+    cab = "".join(f"<th>{l}</th>" for l in m["cols"])
+    cuerpo = ""
+    for f, textos in m["filas"]:
+        tds = "".join(f"<td class='{'foco' if (f, l) == m['foco'] else ''}'>{esc(t)}</td>"
+                      for l, t in zip(m["cols"], textos))
+        cuerpo += f"<tr><th>{f}</th>{tds}</tr>"
+    return f"<div class='muestra-cont'><table class='muestra'><thead><tr><th></th>{cab}</tr></thead>" \
+           f"<tbody>{cuerpo}</tbody></table></div>"
+
+def mostrar_ubicaciones(items):
+    if not items:
+        return
+    st.markdown("**Ubicación de los datos con inconsistencia en cada fuente**")
+    for item in items:
+        st.markdown(f"<div class='ubic-titulo'>📍 {esc(item['titulo'])}</div>", unsafe_allow_html=True)
+        st.markdown(html_ubicaciones(item), unsafe_allow_html=True)
+        if item["muestras"]:
+            columnas = st.columns(len(item["muestras"]))
+            for col, (fuente, sub, m) in zip(columnas, item["muestras"]):
+                col.markdown(f"<div class='muestra-titulo'>{esc(fuente)} <span>{esc(sub)}</span></div>"
+                             f"{html_muestra(m)}", unsafe_allow_html=True)
+    st.caption("Muestra visual: recorte de cada archivo; la celda del dato está resaltada en amarillo. "
+               "Las filas y columnas usan la numeración del Excel original.")
+
 @st.dialog("Resumen de concordancia", width="large")
-def ventana_resumen(libro, estado, verif=None, comparacion=None):
+def ventana_resumen(libro, estado, verif=None, comparacion=None, consolidado=None, auto=None):
     correctas = [n for n in libro["hojas"] if n in estado and not estado[n]]
     incorrectas = [n for n in libro["hojas"] if estado.get(n)]
     sin_comparar = len(libro["hojas"]) - len(correctas) - len(incorrectas)
@@ -1278,6 +1436,7 @@ def ventana_resumen(libro, estado, verif=None, comparacion=None):
                     st.markdown(f"**{cuadro[0]}**")
                     st.markdown(cuadro[2], unsafe_allow_html=True)
                     st.caption(LEYENDA_VERIFICACION)
+                mostrar_ubicaciones(ubicaciones_hoja(libro, n, verif, comparacion, consolidado, auto))
     st.caption("Se comparan los datos de interés de cada hoja con el consolidado y con la autoevaluación "
                "(si se cargaron). La hoja C4.2 se evalúa después de comparar los horarios.")
     st.markdown("**Guardar los resultados**")
@@ -1285,7 +1444,7 @@ def ventana_resumen(libro, estado, verif=None, comparacion=None):
         st.warning("No se encontró la fuente DejaVu Sans: en los archivos descargados las tildes pueden verse "
                    "como recuadros. Suba la carpeta «fuentes» junto a app_visualizador.py en GitHub.")
     try:
-        imagen = dibujar_informe(libro, estado, verif, comparacion)
+        imagen = dibujar_informe(libro, estado, verif, comparacion, consolidado, auto)
         base = f"resumen_concordancia_{codigo_ce(libro) or 'CE'}"
         c1, c2 = st.columns(2)
         c1.download_button("Descargar PDF", informe_pdf(imagen), f"{base}.pdf", "application/pdf",
@@ -1421,7 +1580,39 @@ class LienzoInforme:
     def imagen(self):
         return self.img.crop((0, 0, ANCHO_INFORME, self.y + MARGEN_INFORME))
 
-def dibujar_informe(libro, estado, verif, comparacion):
+def dibujar_ubicaciones(lz, items, util):
+    """En el informe: tabla «Fuente · Archivo y hoja · Fila · Columna · Celda · Valor» y, debajo, el recorte
+    de cada archivo con la celda del dato resaltada."""
+    if not items:
+        return
+    lz.y += 8
+    lz.texto("Ubicación de los datos con inconsistencia en cada fuente", 17, COLORES["primario"], True, despues=4)
+    anchos = [int(util * p) for p in (0.14, 0.40, 0.08, 0.10, 0.10)]
+    anchos.append(util - sum(anchos))
+    for item in items:
+        lz.texto(f"• {item['titulo']}", 16, COLORES["primario"], True, despues=3)
+        lz.fila(["Fuente", "Archivo y hoja", "Fila", "Columna", "Celda", "Valor"], anchos,
+                {k: COLORES["primario"] for k in range(6)}, {k: "white" for k in range(6)}, True, tam=14)
+        for fu, ar, fi, co, ce, va, cl in item["fuentes"]:
+            fondo, color = COLORES_INFORME.get(cl, ("#FFFFFF", "#1E2A38"))
+            lz.fila([fu, ar, fi, co, ce, va], anchos, {5: fondo}, {5: color}, tam=14)
+        for fuente, sub, m in item["muestras"]:
+            lz.y += 6
+            lz.texto(f"Muestra · {fuente} ({sub})", 13, COLORES["texto_suave"], True, despues=2)
+            ancho_col = min(170, int((util - 50) / max(1, len(m["cols"]))))
+            anchos_m = [50] + [ancho_col] * len(m["cols"])
+            gris = "#EEF3F9"
+            lz.fila([""] + m["cols"], anchos_m, {k: gris for k in range(len(anchos_m))},
+                    {k: COLORES["texto_suave"] for k in range(len(anchos_m))}, True, tam=12)
+            for f, textos in m["filas"]:
+                fondos, colores = {0: gris}, {0: COLORES["texto_suave"]}
+                for k, l in enumerate(m["cols"], start=1):
+                    if (f, l) == m["foco"]:
+                        fondos[k], colores[k] = "#FFF2CC", "#B42318"
+                lz.fila([str(f)] + [recortar(t, 22) for t in textos], anchos_m, fondos, colores, tam=12)
+        lz.y += 8
+
+def dibujar_informe(libro, estado, verif, comparacion, consolidado=None, auto=None):
     """Imagen (Pillow) con el resumen de concordancia completo."""
     correctas = [n for n in libro["hojas"] if n in estado and not estado[n]]
     incorrectas = [n for n in libro["hojas"] if estado.get(n)]
@@ -1458,6 +1649,7 @@ def dibujar_informe(libro, estado, verif, comparacion):
                     colores = {3: COLORES_INFORME[ca][1], 4: COLORES_INFORME[cc][1],
                                5: "#B42318" if "❌" in est else "#1E2A38"}
                     lz.fila([t, c, va, ta, tc, est], anchos, fondos, colores)
+            dibujar_ubicaciones(lz, ubicaciones_hoja(libro, n, verif, comparacion, consolidado, auto), util)
             lz.y += 18
     if correctas:
         lz.texto("Hojas correctas:", 20, "#375623", True, despues=2)
@@ -1848,10 +2040,10 @@ def main():
     estado = concordancia_por_hoja(libro, verif, comparacion) if (verif or (auto and codigo_ok)) else {}
     if estado:                              # resumen: se abre solo al obtener los resultados y con un botón
         if st.sidebar.button("📋 Resumen de concordancia", use_container_width=True):
-            ventana_resumen(libro, estado, verif, comparacion)
+            ventana_resumen(libro, estado, verif, comparacion, consolidado, auto if codigo_ok else None)
         elif not st.session_state.get("_resumen_visto"):
             st.session_state["_resumen_visto"] = True
-            ventana_resumen(libro, estado, verif, comparacion)
+            ventana_resumen(libro, estado, verif, comparacion, consolidado, auto if codigo_ok else None)
     nombre = elegir_hoja(libro, estado)
     hoja = libro["hojas"][nombre]
     if verif:                               # Indicadores · Autoevaluación · Consolidado de la hoja seleccionada
