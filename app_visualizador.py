@@ -2427,15 +2427,22 @@ def resumen_por_ce(ult, ad):
     return df
 
 def resumen_por_indicador(ult, ad):
+    """Por indicador: CE con cada revisión, cuántos con inconsistencia y qué % son (el % se calcula sobre los CE
+    que tienen esa revisión registrada, así la corregida no «mejora» solo porque aún hay pocas registradas)."""
     filas = []
     for ind in sorted(ult["indicador"].unique(), key=orden_indicador):
         g = ult[ult["indicador"] == ind]
         r = ad[ad["indicador"] == ind]["resultado"]
-        filas.append({"Indicador": ind, "CE evaluados": g["codigo_ce"].nunique(),
-                      "CE con inconsistencia (inicial)": int(((g["tipo_revision"] == "Inicial") & (g["estado"] == "Inconsistente")).sum()),
-                      "CE con inconsistencia (corregida)": int(((g["tipo_revision"] == "Corregida") & (g["estado"] == "Inconsistente")).sum()),
-                      "Resueltas": int((r == "Resuelta").sum()), "Persisten": int((r == "Persiste").sum()),
-                      "Nuevas": int((r == "Nueva inconsistencia").sum())})
+        fila = {"Indicador": ind, "CE evaluados": g["codigo_ce"].nunique()}
+        for tipo in TIPOS_REVISION:
+            t = g[g["tipo_revision"] == tipo]
+            n, mal = t["codigo_ce"].nunique(), int((t["estado"] == "Inconsistente").sum())
+            fila[f"CE con revisión {tipo.lower()}"] = n
+            fila[f"CE con inconsistencia ({tipo.lower()})"] = mal
+            fila[f"% CE con inconsistencia ({tipo.lower()})"] = round(100 * mal / n, 1) if n else None
+        fila.update({"Resueltas": int((r == "Resuelta").sum()), "Persisten": int((r == "Persiste").sum()),
+                     "Nuevas": int((r == "Nueva inconsistencia").sum())})
+        filas.append(fila)
     return pd.DataFrame(filas)
 
 def matriz_ce_indicador(ad):
@@ -2445,8 +2452,73 @@ def matriz_ce_indicador(ad):
     mat = t.pivot_table(index="CE", columns="indicador", values="s", aggfunc="first", fill_value="")
     return mat[sorted(mat.columns, key=orden_indicador)]
 
-def excel_supervision(registro, ult, ad, por_ce, por_ind, matriz):
-    """Libro Excel con los resúmenes, el antes/después, la matriz, el registro completo y un gráfico."""
+# Avance del proceso: qué CE del consolidado ya registraron su revisión inicial y su revisión corregida.
+ESTADOS_AVANCE = {"Inicial y corregida": "#1F4E79", "Solo inicial (falta corregida)": "#9DC3E6",
+                  "Solo corregida (falta inicial)": "#FFC000", "Sin registrar": "#D9D9D9"}
+# Resultados que siguen pendientes de solución (para el mapa de calor y el top de CE).
+PENDIENTES = {"Persiste": "#B42318", "Nueva inconsistencia": "#ED7D31", "Sin revisión corregida": "#F1A9A0"}
+COLORES_MAPA = {"Correcto en ambas": "#A9D08E", "Resuelta": "#548235", "Correcto (sin revisión corregida)": "#E2EFDA",
+                **PENDIENTES, "Sin revisión inicial": "#BFBFBF"}
+RANGOS_CORRECTOS = ["0–49 %", "50–69 %", "70–89 %", "90–99 %", "100 %"]
+COLORES_CAMBIO = {"Mejoró": "#548235", "Sin cambio": "#8497B0", "Empeoró": "#B42318"}
+
+def consolidado_de_secrets():
+    """Consolidado configurado en Secrets (consolidado_drive o consolidado_ruta), sin dibujar nada; o None."""
+    link, ruta = leer_secreto("consolidado_drive"), leer_secreto("consolidado_ruta")
+    if link:
+        return leer_consolidado(descargar_de_drive(link))
+    if ruta:
+        ruta = ruta if os.path.isabs(ruta) else os.path.join(CARPETA, ruta)
+        if os.path.exists(ruta):
+            with open(ruta, "rb") as f:
+                return leer_consolidado(f.read())
+    return None
+
+def ce_del_consolidado(consolidado):
+    """{código: nombre} de todos los CE que aparecen en las hojas del consolidado."""
+    ces = {}
+    for filas in (consolidado or {}).values():
+        for fila in filas[:FILAS_BUSQUEDA_ENCABEZADO]:
+            nombres = [quitar_acentos(formatear(v)).strip() for v in fila]
+            i_cod = next((i for i, n in enumerate(nombres) if n in COLUMNAS_CODIGO_CE), None)
+            if i_cod is None:
+                continue
+            i_nom = next((i for i, n in enumerate(nombres) if n in COLUMNAS_NOMBRE_CE), None)
+            for f in filas:
+                cod = formatear(f[i_cod]).replace(" ", "").split(".")[0] if i_cod < len(f) else ""
+                if re.fullmatch(r"\d{3,}", cod) and cod not in ces:
+                    nom = f[i_nom] if i_nom is not None and i_nom < len(f) else ""
+                    ces[cod] = " ".join(formatear(nom).split())
+            break
+    return ces
+
+def avance_ce(ult, universo):
+    """Una fila por CE (del consolidado y/o registrados) con sus fechas y en qué etapa va."""
+    tipos = ult.groupby("codigo_ce")["tipo_revision"].agg(set).to_dict() if len(ult) else {}
+    fechas = ult.groupby(["codigo_ce", "tipo_revision"])["fecha"].first().to_dict() if len(ult) else {}
+    nombres = ult.groupby("codigo_ce")["nombre_ce"].last().to_dict() if len(ult) else {}
+    filas = []
+    for cod in sorted(set(universo) | set(tipos), key=lambda c: (len(c), c)):
+        t = tipos.get(cod, set())
+        etapa = ("Inicial y corregida" if {"Inicial", "Corregida"} <= t else "Solo inicial (falta corregida)"
+                 if "Inicial" in t else "Solo corregida (falta inicial)" if "Corregida" in t else "Sin registrar")
+        filas.append({"Código CE": cod, "Centro escolar": universo.get(cod) or nombres.get(cod, ""),
+                      "Avance": etapa, "Fecha inicial": fechas.get((cod, "Inicial"), ""),
+                      "Fecha corregida": fechas.get((cod, "Corregida"), "")})
+    return pd.DataFrame(filas, columns=["Código CE", "Centro escolar", "Avance", "Fecha inicial", "Fecha corregida"])
+
+def etiqueta_ce(codigo, nombre, largo=38):
+    nombre = "" if pd.isna(nombre) else str(nombre)
+    t = f"{codigo} — {nombre}".strip(" —")
+    return t if len(t) <= largo else t[:largo - 1] + "…"
+
+def rango_correctos(p):
+    if p >= 100:
+        return RANGOS_CORRECTOS[4]
+    return RANGOS_CORRECTOS[0 if p < 50 else 1 if p < 70 else 2 if p < 90 else 3]
+
+def excel_supervision(registro, ult, ad, por_ce, por_ind, matriz, avance):
+    """Libro Excel con el avance, los resúmenes, el antes/después, la matriz, el registro completo y un gráfico."""
     from openpyxl.chart import BarChart, Reference
     from openpyxl.styles import Font, PatternFill, Alignment
     salida = ad.rename(columns={"codigo_ce": "Código CE", "nombre_ce": "Centro escolar", "indicador": "Indicador",
@@ -2460,6 +2532,7 @@ def excel_supervision(registro, ult, ad, por_ce, por_ind, matriz):
                      "Fecha corregida", "Detalle inicial", "Detalle corregida"]]
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as w:
+        avance.to_excel(w, sheet_name="Avance por CE", index=False)
         por_ce.to_excel(w, sheet_name="Resumen por CE", index=False)
         por_ind.to_excel(w, sheet_name="Resumen por indicador", index=False)
         salida.to_excel(w, sheet_name="Antes y después", index=False)
@@ -2476,15 +2549,19 @@ def excel_supervision(registro, ult, ad, por_ce, por_ind, matriz):
         hoja = w.book["Resumen por indicador"]
         if len(por_ind):
             graf = BarChart()
-            graf.title, graf.y_axis.title = "CE con inconsistencias por indicador", "CE"
-            graf.add_data(Reference(hoja, min_col=3, max_col=4, min_row=1, max_row=len(por_ind) + 1), titles_from_data=True)
+            graf.title, graf.y_axis.title = "% de CE con inconsistencia por indicador", "% de CE"
+            columnas = list(por_ind.columns)
+            for tipo in TIPOS_REVISION:                       # % inicial y % corregida
+                k = columnas.index(f"% CE con inconsistencia ({tipo.lower()})") + 1
+                graf.add_data(Reference(hoja, min_col=k, min_row=1, max_row=len(por_ind) + 1), titles_from_data=True)
             graf.set_categories(Reference(hoja, min_col=1, min_row=2, max_row=len(por_ind) + 1))
             graf.width, graf.height = 26, 12
-            hoja.add_chart(graf, "J2")
+            hoja.add_chart(graf, f"{get_column_letter(len(columnas) + 2)}2")
     return buf.getvalue()
 
 def mostrar_supervision():
     import altair as alt
+    alt.data_transformers.disable_max_rows()             # 194 CE × 20 indicadores supera el límite por defecto
     st.markdown("<div class='paso'><b>Supervisión · Registro de revisiones de los Centros Escolares</b>"
                 "Antes = autoevaluación inicial (con posibles inconsistencias). Después = autoevaluación corregida "
                 "por el equipo directivo. Se usa el registro más reciente de cada CE y tipo.</div>",
@@ -2500,74 +2577,199 @@ def mostrar_supervision():
     except Exception as e:
         st.error(f"No se pudo leer el registro de Google Sheets: {e}")
         return
-    if registro.empty:
+    try:                                                 # lista completa de CE (para ver quién falta registrar)
+        universo = ce_del_consolidado(consolidado_de_secrets())
+    except Exception as e:
+        universo = {}
+        st.caption(f"No se pudo leer el consolidado para obtener la lista completa de CE: {e}")
+    if registro.empty and not universo:
         st.info("Aún no hay revisiones registradas. Se agregan con «Registrar revisión» en la barra lateral de la "
                 "sección «Revisión del CE».")
         return
-    nombres = registro.groupby("codigo_ce")["nombre_ce"].last().to_dict()
-    elegidos = st.multiselect("Centros escolares", sorted(nombres), format_func=lambda c: f"{c} — {nombres[c]}",
-                              placeholder="Todos los Centros Escolares")
+    nombres = {**universo, **registro.groupby("codigo_ce")["nombre_ce"].last().to_dict()}
+    elegidos = st.multiselect("Centros escolares", sorted(nombres, key=lambda c: (len(c), c)),
+                              format_func=lambda c: f"{c} — {nombres[c]}", placeholder="Todos los Centros Escolares")
     if elegidos:
         registro = registro[registro["codigo_ce"].isin(elegidos)]
+        universo = {c: nombres[c] for c in elegidos}
     ult = ultimo_por_tipo(registro)
+    avance = avance_ce(ult, universo)
+
+    # 1) Avance del proceso -------------------------------------------------------------------------
+    st.markdown("<div class='interes-titulo'>Avance del registro</div>", unsafe_allow_html=True)
+    n_total, etapas = len(avance), avance["Avance"].value_counts()
+    con_ini = int(etapas.get("Inicial y corregida", 0) + etapas.get("Solo inicial (falta corregida)", 0))
+    con_cor = int(etapas.get("Inicial y corregida", 0) + etapas.get("Solo corregida (falta inicial)", 0))
+    pct_de = lambda n: f"{100 * n / n_total:.0f} % de {n_total}" if n_total else None
+    k = st.columns(4)
+    k[0].metric("Centros Escolares", n_total, help="CE del consolidado más los registrados que no estén en él.")
+    k[1].metric("Con revisión inicial", con_ini, pct_de(con_ini), delta_color="off")
+    k[2].metric("Con revisión corregida", con_cor, pct_de(con_cor), delta_color="off")
+    k[3].metric("Sin registrar", int(etapas.get("Sin registrar", 0)), delta_color="off")
+    d = pd.DataFrame({"Avance": list(ESTADOS_AVANCE), "CE": [int(etapas.get(e, 0)) for e in ESTADOS_AVANCE]})
+    d = d[d["CE"] > 0].assign(x="CE", orden=lambda t: t["Avance"].map(list(ESTADOS_AVANCE).index))
+    st.altair_chart(alt.Chart(d).mark_bar(height=34).encode(
+        x=alt.X("CE:Q", stack="normalize", axis=alt.Axis(format="%", title=None)),
+        y=alt.Y("x:N", axis=None), order=alt.Order("orden:Q"),
+        color=alt.Color("Avance:N", title=None, legend=alt.Legend(orient="bottom"),
+                        scale=alt.Scale(domain=list(ESTADOS_AVANCE), range=list(ESTADOS_AVANCE.values()))),
+        tooltip=["Avance", "CE"]).properties(height=70), use_container_width=True)
+    if not universo:
+        st.caption("Configure el consolidado en los *Secrets* (consolidado_drive) para ver también los CE que aún no "
+                   "se registran.")
+    pendientes_reg = avance[avance["Avance"] != "Inicial y corregida"]
+    if len(pendientes_reg):
+        with st.expander(f"CE con registro pendiente ({len(pendientes_reg)})"):
+            st.dataframe(pendientes_reg, use_container_width=True, hide_index=True)
+    if registro.empty:
+        st.info("Aún no hay revisiones registradas para los CE seleccionados.")
+        return
     ad = antes_despues(ult)
     por_ce, por_ind, matriz = resumen_por_ce(ult, ad), resumen_por_indicador(ult, ad), matriz_ce_indicador(ad)
+
+    # Indicadores clave ---------------------------------------------------------------------------
     ini, cor = ult[ult["tipo_revision"] == "Inicial"], ult[ult["tipo_revision"] == "Corregida"]
     pct = lambda t: f"{100 * (t['estado'] == 'Correcto').mean():.0f} %" if len(t) else "—"
-    k = st.columns(4)
-    k[0].metric("CE registrados", ult["codigo_ce"].nunique())
-    k[1].metric("CE con revisión corregida", cor["codigo_ce"].nunique())
-    k[2].metric("Indicadores correctos (inicial)", pct(ini))
-    k[3].metric("Indicadores correctos (corregida)", pct(cor))
     r = ad["resultado"].value_counts()
-    k = st.columns(4)
-    k[0].metric("✅ Inconsistencias resueltas", int(r.get("Resuelta", 0)))
-    k[1].metric("❌ Inconsistencias que persisten", int(r.get("Persiste", 0)))
-    k[2].metric("⚠️ Inconsistencias nuevas", int(r.get("Nueva inconsistencia", 0)))
-    k[3].metric("⏳ Sin revisión corregida", int(r.get("Sin revisión corregida", 0)))
+    k = st.columns(6)
+    k[0].metric("Indicadores correctos (inicial)", pct(ini))
+    k[1].metric("Indicadores correctos (corregida)", pct(cor))
+    k[2].metric("✅ Resueltas", int(r.get("Resuelta", 0)))
+    k[3].metric("❌ Persisten", int(r.get("Persiste", 0)))
+    k[4].metric("⚠️ Nuevas", int(r.get("Nueva inconsistencia", 0)))
+    k[5].metric("⏳ Sin corregida", int(r.get("Sin revisión corregida", 0)))
 
     orden = sorted(ult["indicador"].unique(), key=orden_indicador)
-    st.markdown("<div class='interes-titulo'>CE con inconsistencias por indicador: antes y después</div>",
+    revision = alt.Scale(domain=["Inicial", "Corregida"], range=["#F1A9A0", "#1F4E79"])
+
+    # % de CE con inconsistencia por indicador ------------------------------------------------------
+    st.markdown("<div class='interes-titulo'>% de CE con inconsistencia por indicador: antes y después</div>",
                 unsafe_allow_html=True)
-    d = por_ind.melt(id_vars="Indicador", value_vars=["CE con inconsistencia (inicial)", "CE con inconsistencia (corregida)"],
-                     var_name="Revisión", value_name="CE")
-    d["Revisión"] = d["Revisión"].str.extract(r"\((\w+)\)")[0].str.capitalize()
+    d = pd.concat([x for x in [por_ind[["Indicador", f"% CE con inconsistencia ({t.lower()})", f"CE con inconsistencia ({t.lower()})",
+                            f"CE con revisión {t.lower()}"]].set_axis(["Indicador", "pct", "CE", "Evaluados"], axis=1)
+                   .assign(Revisión=t).dropna(subset=["pct"]) for t in TIPOS_REVISION] if len(x)])
     st.altair_chart(alt.Chart(d).mark_bar().encode(
         x=alt.X("Indicador:N", sort=orden, title=None), xOffset=alt.XOffset("Revisión:N", sort=["Inicial", "Corregida"]),
-        y=alt.Y("CE:Q", title="CE con inconsistencia", axis=alt.Axis(tickMinStep=1)),
-        color=alt.Color("Revisión:N", scale=alt.Scale(domain=["Inicial", "Corregida"], range=["#F1A9A0", "#1F4E79"])),
-        tooltip=["Indicador", "Revisión", "CE"]).properties(height=320), use_container_width=True)
+        y=alt.Y("pct:Q", title="% de CE con inconsistencia", scale=alt.Scale(domain=[0, 100])),
+        color=alt.Color("Revisión:N", scale=revision),
+        tooltip=["Indicador", "Revisión", alt.Tooltip("pct:Q", title="% de CE"), alt.Tooltip("CE:Q", title="CE con inconsistencia"),
+                 alt.Tooltip("Evaluados:Q", title="CE con esta revisión")]).properties(height=320),
+        use_container_width=True)
+    st.caption("El % se calcula sobre los CE que ya registraron cada revisión.")
 
     c1, c2 = st.columns(2)
-    with c1:
+    with c1:                                         # 100 %: qué pasó con las inconsistencias de cada indicador
         st.markdown("<div class='interes-titulo'>¿Qué pasó con las inconsistencias?</div>", unsafe_allow_html=True)
         d = ad[ad["resultado"].isin(COLORES_RESULTADO)].groupby(["indicador", "resultado"]).size().reset_index(name="Casos")
         if d.empty:
             st.caption("No hay inconsistencias registradas.")
         else:
+            d["orden"] = d["resultado"].map(list(COLORES_RESULTADO).index)
             st.altair_chart(alt.Chart(d).mark_bar().encode(
-                x=alt.X("indicador:N", sort=orden, title=None), y=alt.Y("Casos:Q", axis=alt.Axis(tickMinStep=1)),
-                color=alt.Color("resultado:N", title="Resultado", scale=alt.Scale(domain=list(COLORES_RESULTADO),
-                                                                                  range=list(COLORES_RESULTADO.values()))),
-                tooltip=["indicador", "resultado", "Casos"]).properties(height=300), use_container_width=True)
-    with c2:
-        st.markdown("<div class='interes-titulo'>% de indicadores correctos por CE</div>", unsafe_allow_html=True)
-        d = por_ce.melt(id_vars=["Código CE"], value_vars=["% correctos (inicial)", "% correctos (corregida)"],
-                        var_name="Revisión", value_name="% correctos").dropna()
-        d["Revisión"] = d["Revisión"].str.extract(r"\((\w+)\)")[0].str.capitalize()
-        st.altair_chart(alt.Chart(d).mark_bar().encode(
-            y=alt.Y("Código CE:N", title=None), yOffset=alt.YOffset("Revisión:N", sort=["Inicial", "Corregida"]),
-            x=alt.X("% correctos:Q", scale=alt.Scale(domain=[0, 100])),
-            color=alt.Color("Revisión:N", scale=alt.Scale(domain=["Inicial", "Corregida"], range=["#F1A9A0", "#1F4E79"])),
-            tooltip=["Código CE", "Revisión", "% correctos"]).properties(height=max(160, 46 * d["Código CE"].nunique())),
-            use_container_width=True)
+                x=alt.X("indicador:N", sort=orden, title=None),
+                y=alt.Y("Casos:Q", stack="normalize", axis=alt.Axis(format="%", title="% de las inconsistencias")),
+                color=alt.Color("resultado:N", title="Resultado", legend=alt.Legend(orient="bottom", columns=2),
+                                scale=alt.Scale(domain=list(COLORES_RESULTADO), range=list(COLORES_RESULTADO.values()))),
+                order=alt.Order("orden:Q"),
+                tooltip=["indicador", "resultado", "Casos"]).properties(height=320),
+                use_container_width=True)
+    with c2:                                         # top 15 CE con más inconsistencias pendientes
+        st.markdown("<div class='interes-titulo'>15 CE con más inconsistencias pendientes</div>", unsafe_allow_html=True)
+        p = ad[ad["resultado"].isin(PENDIENTES)]
+        if p.empty:
+            st.caption("Ningún CE tiene inconsistencias pendientes.")
+        else:
+            total = p.groupby("codigo_ce").size().sort_values(ascending=False, kind="stable").head(15)
+            p = p[p["codigo_ce"].isin(total.index)]
+            d = p.groupby(["codigo_ce", "resultado"]).size().reset_index(name="Indicadores")
+            nombre = p.groupby("codigo_ce")["nombre_ce"].first()
+            d["CE"] = [etiqueta_ce(c, nombre.get(c)) for c in d["codigo_ce"]]
+            orden_top = [etiqueta_ce(c, nombre.get(c)) for c in total.index]
+            st.altair_chart(alt.Chart(d).mark_bar().encode(
+                y=alt.Y("CE:N", sort=orden_top, title=None, axis=alt.Axis(labelLimit=260)),
+                x=alt.X("Indicadores:Q", title="Indicadores pendientes", axis=alt.Axis(tickMinStep=1)),
+                color=alt.Color("resultado:N", title="Pendiente", legend=alt.Legend(orient="bottom", columns=2),
+                                scale=alt.Scale(domain=list(PENDIENTES), range=list(PENDIENTES.values()))),
+                tooltip=["CE", "resultado", "Indicadores"]).properties(height=max(160, 22 * len(orden_top))),
+                use_container_width=True)
+            st.caption("Pendiente = persiste, nueva o aún sin revisión corregida.")
 
-    st.markdown("<div class='interes-titulo'>Matriz por CE e indicador</div>", unsafe_allow_html=True)
-    st.caption("✅ correcto en ambas · ❌→✅ resuelta · ❌→❌ persiste · ✅→❌ nueva inconsistencia · "
-               "«falta corregida» = aún no se registró la autoevaluación corregida.")
-    st.dataframe(matriz, use_container_width=True)
+    c1, c2 = st.columns(2)
+    col_i, col_c = "% correctos (inicial)", "% correctos (corregida)"
+    with c1:                                         # dispersión: cada punto es un CE (o varios con el mismo valor)
+        st.markdown("<div class='interes-titulo'>Antes vs después por CE</div>", unsafe_allow_html=True)
+        d = por_ce.dropna(subset=[col_i, col_c]) if len(por_ce) else por_ce
+        if d.empty:
+            st.caption("Aún no hay CE con revisión inicial y corregida.")
+        else:
+            d = d.assign(x=d[col_i], y=d[col_c], Cambio=[("Mejoró" if b > a else "Empeoró" if b < a else "Sin cambio")
+                                                         for a, b in zip(d[col_i], d[col_c])])
+            d = d.groupby(["x", "y", "Cambio"]).agg(
+                CE=("Código CE", "size"),
+                Centros=("Código CE", lambda s: ", ".join(s.head(6)) + (f" y {len(s) - 6} más" if len(s) > 6 else ""))
+            ).reset_index()
+            diagonal = alt.Chart(pd.DataFrame({"x": [0, 100], "y": [0, 100]})).mark_line(
+                strokeDash=[5, 4], color="#8497B0").encode(x="x:Q", y="y:Q")
+            puntos = alt.Chart(d).mark_circle(opacity=0.75, stroke="white", strokeWidth=1).encode(
+                x=alt.X("x:Q", title="% de indicadores correctos (inicial)", scale=alt.Scale(domain=[0, 100])),
+                y=alt.Y("y:Q", title="% de indicadores correctos (corregida)", scale=alt.Scale(domain=[0, 100])),
+                size=alt.Size("CE:Q", title="CE", scale=alt.Scale(range=[60, 900]), legend=alt.Legend(orient="bottom")),
+                color=alt.Color("Cambio:N", title=None, legend=alt.Legend(orient="bottom"),
+                                scale=alt.Scale(domain=list(COLORES_CAMBIO), range=list(COLORES_CAMBIO.values()))),
+                tooltip=[alt.Tooltip("x:Q", title="% inicial"), alt.Tooltip("y:Q", title="% corregida"),
+                         alt.Tooltip("CE:Q", title="N.° de CE"), alt.Tooltip("Centros:N", title="Códigos")])
+            st.altair_chart((diagonal + puntos).properties(height=340), use_container_width=True)
+            st.caption("Sobre la línea punteada: el CE mejoró; en la línea: sin cambio; debajo: empeoró. "
+                       "Un punto más grande reúne varios CE con los mismos valores.")
+    with c2:                                         # histograma: cómo se distribuyen los CE antes y después
+        st.markdown("<div class='interes-titulo'>CE según su % de indicadores correctos</div>", unsafe_allow_html=True)
+        filas = [(t, rango_correctos(v)) for t in TIPOS_REVISION for v in
+                 (por_ce[f"% correctos ({t.lower()})"].dropna() if len(por_ce) else [])]
+        if not filas:
+            st.caption("Sin datos.")
+        else:
+            d = pd.DataFrame(filas, columns=["Revisión", "Rango"]).value_counts().reset_index(name="CE")
+            st.altair_chart(alt.Chart(d).mark_bar().encode(
+                x=alt.X("Rango:N", sort=RANGOS_CORRECTOS, title="% de indicadores correctos", axis=alt.Axis(labelAngle=0)),
+                xOffset=alt.XOffset("Revisión:N", sort=["Inicial", "Corregida"]),
+                y=alt.Y("CE:Q", title="N.° de CE", axis=alt.Axis(tickMinStep=1)),
+                color=alt.Color("Revisión:N", scale=revision, legend=alt.Legend(orient="bottom")),
+                tooltip=["Revisión", "Rango", "CE"]).properties(height=340), use_container_width=True)
+            st.caption("Si la corrección funciona, las barras azules se concentran a la derecha.")
+
+    # Mapa de calor CE × indicador -------------------------------------------------------------------
+    st.markdown("<div class='interes-titulo'>Mapa por CE e indicador</div>", unsafe_allow_html=True)
+    n_pend = ad[ad["resultado"].isin(PENDIENTES)].groupby("codigo_ce").size()
+    t = ad.assign(CE=[etiqueta_ce(c, n) for c, n in zip(ad["codigo_ce"], ad["nombre_ce"])],
+                  pend=ad["codigo_ce"].map(n_pend).fillna(0).astype(int))
+    n_ce = t["codigo_ce"].nunique()
+    solo = st.toggle("Mostrar solo los CE con inconsistencias pendientes", value=n_ce > 30, key="sup_solo_pend")
+    if solo:
+        t = t[t["pend"] > 0]
+    if t.empty:
+        st.caption("Ningún CE tiene inconsistencias pendientes.")
+    else:
+        orden_ce = (t.drop_duplicates("codigo_ce").assign(_l=lambda x: x["codigo_ce"].str.len())
+                    .sort_values(["pend", "_l", "codigo_ce"], ascending=[False, True, True])["CE"].tolist())
+        t = t.assign(Inicial=t["estado_ini"].fillna("—"), Corregida=t["estado_cor"].fillna("—"))
+        st.altair_chart(alt.Chart(t).mark_rect(stroke="white", strokeWidth=1).encode(
+            x=alt.X("indicador:N", sort=orden, title=None, axis=alt.Axis(orient="top", labelAngle=-90)),
+            y=alt.Y("CE:N", sort=orden_ce, title=None, axis=alt.Axis(labelLimit=260)),
+            color=alt.Color("resultado:N", title="Resultado", legend=alt.Legend(orient="bottom", columns=4),
+                            scale=alt.Scale(domain=list(COLORES_MAPA), range=list(COLORES_MAPA.values()))),
+            tooltip=["CE", alt.Tooltip("indicador:N", title="Indicador"), "Inicial", "Corregida",
+                     alt.Tooltip("resultado:N", title="Resultado"), alt.Tooltip("pend:Q", title="Pendientes del CE")]
+        ).properties(height=max(120, 17 * len(orden_ce))), use_container_width=True)
+        st.caption("Ordenado de más a menos pendientes. Las columnas con mucho rojo señalan indicadores que a los CE les "
+                   "cuesta reportar bien.")
+    with st.expander("Matriz en tabla (símbolos)"):
+        st.caption("✅ correcto en ambas · ❌→✅ resuelta · ❌→❌ persiste · ✅→❌ nueva inconsistencia · "
+                   "«falta corregida» = aún no se registró la autoevaluación corregida.")
+        st.dataframe(matriz, use_container_width=True)
     with st.expander("Resumen por CE"):
         st.dataframe(por_ce, use_container_width=True, hide_index=True)
+    with st.expander("Resumen por indicador"):
+        st.dataframe(por_ind, use_container_width=True, hide_index=True)
     with st.expander("Detalle de cada indicador (antes y después)"):
         st.dataframe(ad[["codigo_ce", "nombre_ce", "indicador", "estado_ini", "estado_cor", "resultado", "detalle_ini",
                          "detalle_cor"]].rename(columns={"codigo_ce": "Código CE", "nombre_ce": "Centro escolar",
@@ -2575,7 +2777,7 @@ def mostrar_supervision():
                                                          "estado_cor": "Corregida", "resultado": "Resultado",
                                                          "detalle_ini": "Detalle inicial", "detalle_cor": "Detalle corregida"}),
                      use_container_width=True, hide_index=True)
-    st.download_button("Exportar a Excel", excel_supervision(registro, ult, ad, por_ce, por_ind, matriz),
+    st.download_button("Exportar a Excel", excel_supervision(registro, ult, ad, por_ce, por_ind, matriz, avance),
                        f"supervision_autoevaluacion_{dt.datetime.now(ZONA_HORARIA):%Y%m%d_%H%M}.xlsx",
                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                        icon=":material/download:", type="primary")
