@@ -859,12 +859,16 @@ def pedir_inicio_sesion():
 # Cuentas autorizadas: solo los correos de Google listados en Secrets pueden usar la página. La lista NO
 # está en el código; va en Secrets ANTES de [auth]:  correos_autorizados = ["persona@gmail.com", "otra@gmail.com"]
 def correos_autorizados():
-    """Conjunto de correos autorizados (en minúsculas, sin espacios). Acepta una lista o un texto separado por
-    comas, punto y coma o saltos de línea. Vacío si no está configurado."""
+    """Correos que pueden entrar: correos_autorizados + correos_supervision (supervisión también entra)."""
+    return lista_correos("correos_autorizados") | lista_correos("correos_supervision")
+
+def lista_correos(clave):
+    """Conjunto de correos de una línea de Secrets (en minúsculas, sin espacios). Acepta una lista o un texto
+    separado por comas, punto y coma o saltos de línea. Vacío si no está configurado."""
     try:
-        valor = st.secrets.get("correos_autorizados", None)
+        valor = st.secrets.get(clave, None)
         if valor is None and "auth" in st.secrets:      # error común: la línea quedó debajo de [auth]
-            valor = st.secrets["auth"].get("correos_autorizados", None)
+            valor = st.secrets["auth"].get(clave, None)
     except Exception:
         valor = None
     if valor is None:
@@ -989,7 +993,8 @@ def pedir_contrasena():
                      f"{MINUTOS_BLOQUEO} minutos.")
     return False
 
-CLAVES_ARCHIVOS = ("libro", "auto", "auto_nombre", "_resultado_horarios", "_resumen_visto")
+CLAVES_ARCHIVOS = ("libro", "auto", "auto_nombre", "_resultado_horarios", "_resumen_visto", "tipo_revision",
+                   "_registro_hecho")
 CLAVES_HORARIOS = ("_link_horario_director", "_link_horario_tge")   # ver fuente_horario (hoja C4.2)
 
 def claves_horario(clave):
@@ -1025,6 +1030,7 @@ def elegir_archivo():
         st.sidebar.header("Archivos cargados")
         st.sidebar.caption(f"1. Indicadores: {libro['ruta']}")
         st.sidebar.caption(f"2. Autoevaluación: {st.session_state.get('auto_nombre') or 'no cargada'}")
+        st.sidebar.caption(f"3. Revisión: {st.session_state.get('tipo_revision', 'Inicial')}")
         st.sidebar.button("Cambiar archivos", use_container_width=True, on_click=olvidar_archivos)
         return libro, auto, st.session_state.get("auto_nombre", "")
     marco = st.empty()                      # el paso 3 se dibuja aquí y se borra al cargar bien los archivos
@@ -1033,8 +1039,8 @@ def elegir_archivo():
     if not cargados:
         return None, None, ""
     marco.empty()
-    libro, auto, nombre_auto = cargados
-    st.session_state.update({"libro": libro, "auto": auto, "auto_nombre": nombre_auto})
+    libro, auto, nombre_auto, tipo = cargados
+    st.session_state.update({"libro": libro, "auto": auto, "auto_nombre": nombre_auto, "tipo_revision": tipo})
     return elegir_archivo()                 # muestra los archivos cargados en la barra lateral
 
 def olvidar_archivos():
@@ -1059,6 +1065,11 @@ def pedir_archivos():
     st.caption("Archivo con las hojas «A-B Datos» y «Datos de métricas». Debe corresponder al mismo "
                "Centro Escolar (mismo código).")
     elegir_auto = origen_archivo("autoevaluacion")
+    st.markdown("<div class='interes-titulo'>3. ¿Qué autoevaluación está revisando?</div>", unsafe_allow_html=True)
+    tipo = st.radio("Tipo de revisión", list(TIPOS_REVISION), format_func=TIPOS_REVISION.get, key="w_tipo_revision",
+                    label_visibility="collapsed")
+    st.caption("Cargue primero la autoevaluación inicial (con posibles inconsistencias) y, cuando el equipo directivo "
+               "la corrija, vuelva a cargarla como «Corregida». Así supervisión ve el antes y el después.")
     if not st.button("Continuar", type="primary", icon=":material/arrow_forward:"):
         return None
     try:
@@ -1083,7 +1094,7 @@ def pedir_archivos():
                  f"{auto['codigo'] or 'sin código'}), pero el archivo de indicadores es de "
                  f"{libro['centro'] or 'otro CE'}. Revise que ambos archivos sean del mismo Centro Escolar.")
         return None
-    return libro, auto, nombre_auto
+    return libro, auto, nombre_auto, tipo
 
 def _sincronizar(origen, destino):
     st.session_state[destino] = st.session_state[origen]
@@ -2262,6 +2273,314 @@ def mostrar_comparacion_horarios():
                   f"<div class='tarjetas'>{tarjetas}</div></div>", unsafe_allow_html=True)
 
 
+# B.6 Registro de revisiones para supervisión (hoja de Google en la cuenta institucional) ----------
+# La hoja de cálculo es del usuario institucional y tiene un Apps Script publicado como aplicación web
+# (archivo registro_supervision_apps_script.gs). La página le envía las filas por HTTPS con un token
+# secreto; el script, que se ejecuta como el dueño de la hoja, las agrega a la pestaña «registro».
+# No se necesitan claves de cuenta de servicio. Configuración en Secrets (antes de [auth]):
+#   registro_url   = "https://script.google.com/macros/s/…/exec"
+#   registro_token = "el mismo texto largo guardado como propiedad TOKEN del script"
+# Nunca se borran filas: si un CE se registra otra vez con el mismo tipo, supervisión usa el más reciente.
+COLUMNAS_REGISTRO = ["registro_id", "fecha", "codigo_ce", "nombre_ce", "tipo_revision", "registrado_por",
+                     "indicador", "hoja", "estado", "n_inconsistencias", "detalle"]
+TIPOS_REVISION = {"Inicial": "Inicial: primera entrega del equipo directivo (puede tener inconsistencias)",
+                  "Corregida": "Corregida: después de pedir al equipo directivo que solvente las inconsistencias"}
+ZONA_HORARIA = dt.timezone(dt.timedelta(hours=-6))     # El Salvador (UTC-6); el servidor usa UTC
+
+def registro_configurado():
+    return bool(leer_secreto("registro_url")) and bool(leer_secreto("registro_token"))
+
+def llamar_registro(accion, **datos):
+    """POST a la aplicación web de Apps Script. El token va en el cuerpo (no en el link) y la respuesta es JSON."""
+    try:
+        r = requests.post(leer_secreto("registro_url"), timeout=60,
+                          json={"token": leer_secreto("registro_token"), "accion": accion,
+                                "columnas": COLUMNAS_REGISTRO, **datos})
+    except requests.RequestException as e:
+        raise ValueError(f"no se pudo conectar con la hoja de registro ({type(e).__name__}).")
+    try:
+        respuesta = r.json()
+    except ValueError:
+        raise ValueError("la aplicación web de la hoja no respondió como se esperaba. Revise que registro_url sea el "
+                         "link que termina en /exec y que la implementación tenga acceso «Cualquier usuario».")
+    if not respuesta.get("ok"):
+        raise ValueError(f"la hoja de registro rechazó la solicitud: {respuesta.get('error', 'error desconocido')}.")
+    return respuesta
+
+@st.cache_data(ttl=60, show_spinner="Leyendo el registro de supervisión…")
+def leer_registro():
+    valores = llamar_registro("leer").get("filas", [])
+    if len(valores) <= 1:
+        return pd.DataFrame(columns=COLUMNAS_REGISTRO)
+    filas = [[str(x) for x in f][:len(COLUMNAS_REGISTRO)] for f in valores[1:]]
+    df = pd.DataFrame([f + [""] * (len(COLUMNAS_REGISTRO) - len(f)) for f in filas], columns=COLUMNAS_REGISTRO)
+    df["n_inconsistencias"] = pd.to_numeric(df["n_inconsistencias"], errors="coerce").fillna(0).astype(int)
+    return df[df["codigo_ce"] != ""]
+
+def guardar_registro(filas):
+    llamar_registro("agregar", filas=[[str(x) for x in f] for f in filas])
+    leer_registro.clear()
+
+def filas_registro(libro, auto, estado, tipo):
+    """Una fila por hoja comparada: Correcto / Inconsistente, cuántos datos y cuáles."""
+    ahora = dt.datetime.now(ZONA_HORARIA)
+    codigo = codigo_ce(libro)
+    nombre = (auto or {}).get("nombre") or libro.get("centro", "").split("—")[-1].strip()
+    rid = f"{codigo}-{tipo}-{ahora:%Y%m%d%H%M%S}"
+    correo = str(st.user.get("email", "") or "")
+    filas = []
+    for hoja in libro["hojas"]:
+        if hoja in estado:
+            problemas = estado[hoja]
+            filas.append([rid, f"{ahora:%Y-%m-%d %H:%M}", codigo, nombre, tipo, correo, codigo_de_hoja(hoja) or hoja,
+                          hoja, "Inconsistente" if problemas else "Correcto", len(problemas),
+                          " | ".join(problemas)[:4000]])
+    return filas
+
+def panel_registro(libro, auto, estado, codigo_ok):
+    """Barra lateral: botón para guardar el resultado de esta revisión en el registro de supervisión."""
+    st.sidebar.header("Registro para supervisión")
+    if not registro_configurado():
+        st.sidebar.caption("El registro para supervisión aún no está configurado en los Secrets.")
+        return
+    if not (auto and codigo_ok and estado):
+        st.sidebar.caption("Cargue la autoevaluación del CE para poder registrar la revisión.")
+        return
+    tipo = st.session_state.get("tipo_revision", "Inicial")
+    hecho = st.session_state.get("_registro_hecho")
+    if hecho:
+        st.sidebar.caption(f"✔ Ya registrada como «{hecho[0]}» ({hecho[1]}). Si cambió algo, puede registrar de "
+                           "nuevo: supervisión usa el registro más reciente.")
+    else:
+        st.sidebar.caption(f"Revisión «{tipo}». Si corresponde, compare primero los horarios (hoja C4.2).")
+    if st.sidebar.button(f"💾 Registrar revisión {tipo.lower()}", use_container_width=True):
+        try:
+            filas = filas_registro(libro, auto, estado, tipo)
+            guardar_registro(filas)
+            st.session_state["_registro_hecho"] = (tipo, filas[0][1])
+            inconsistentes = sum(1 for f in filas if f[8] == "Inconsistente")
+            st.sidebar.success(f"Registrada: {len(filas)} indicadores, {inconsistentes} con inconsistencias.")
+        except Exception as e:
+            st.sidebar.error(f"No se pudo registrar: {e}")
+
+# B.7 Pestaña de supervisión: analítica del antes (inicial) y el después (corregida) ----------
+COLORES_RESULTADO = {"Resuelta": "#548235", "Persiste": "#B42318", "Nueva inconsistencia": "#ED7D31",
+                     "Sin revisión corregida": "#8497B0"}
+SIMBOLO_RESULTADO = {"Correcto en ambas": "✅", "Resuelta": "❌→✅", "Persiste": "❌→❌", "Nueva inconsistencia": "✅→❌",
+                     "Sin revisión corregida": "❌ (falta corregida)", "Correcto (sin revisión corregida)": "✅ (falta corregida)",
+                     "Sin revisión inicial": "(solo corregida)"}
+
+def es_supervisor():
+    correo = str(st.user.get("email", "") or "").strip().lower()
+    return bool(correo) and correo in lista_correos("correos_supervision")
+
+def orden_indicador(cod):
+    """Clave de orden natural en texto: «C1.2» -> «001.002» (C1.2 antes de C1.10)."""
+    return ".".join(f"{int(x):03d}" for x in re.findall(r"\d+", str(cod))) or "999"
+
+def ultimo_por_tipo(df):
+    """Solo el registro más reciente de cada CE y tipo de revisión (registro_id termina en fecha y hora)."""
+    if df.empty:
+        return df
+    ultimos = df.groupby(["codigo_ce", "tipo_revision"])["registro_id"].max()
+    return df[df["registro_id"].isin(ultimos.values)]
+
+def antes_despues(ult):
+    """Una fila por CE e indicador con el estado inicial, el corregido y el resultado."""
+    base = ["codigo_ce", "hoja", "nombre_ce", "indicador", "estado", "n_inconsistencias", "detalle", "fecha"]
+    ini = ult[ult["tipo_revision"] == "Inicial"][base]
+    cor = ult[ult["tipo_revision"] == "Corregida"][base]
+    m = ini.merge(cor, on=["codigo_ce", "hoja"], how="outer", suffixes=("_ini", "_cor"))
+    m["nombre_ce"] = m["nombre_ce_ini"].fillna(m["nombre_ce_cor"])
+    m["indicador"] = m["indicador_ini"].fillna(m["indicador_cor"])
+    def resultado(r):
+        ei, ec = r["estado_ini"], r["estado_cor"]
+        if pd.isna(ec):
+            return "Sin revisión corregida" if ei == "Inconsistente" else "Correcto (sin revisión corregida)"
+        if pd.isna(ei):
+            return "Sin revisión inicial"
+        if ei == "Inconsistente":
+            return "Resuelta" if ec == "Correcto" else "Persiste"
+        return "Nueva inconsistencia" if ec == "Inconsistente" else "Correcto en ambas"
+    m["resultado"] = m.apply(resultado, axis=1) if len(m) else pd.Series(dtype=str)
+    m["_o"] = m["indicador"].map(orden_indicador)
+    return m.sort_values(["codigo_ce", "_o"]).drop(columns="_o").reset_index(drop=True)
+
+def resumen_por_ce(ult, ad):
+    filas = []
+    for cod, g in ult.groupby("codigo_ce"):
+        fila = {"Código CE": cod, "Centro escolar": g["nombre_ce"].iloc[0]}
+        for tipo in TIPOS_REVISION:
+            t = g[g["tipo_revision"] == tipo]
+            ok = int((t["estado"] == "Correcto").sum())
+            fila[f"Fecha {tipo.lower()}"] = t["fecha"].iloc[0] if len(t) else ""
+            fila[f"Indicadores correctos ({tipo.lower()})"] = ok if len(t) else None
+            fila[f"Indicadores con inconsistencia ({tipo.lower()})"] = int(len(t) - ok) if len(t) else None
+            fila[f"% correctos ({tipo.lower()})"] = round(100 * ok / len(t), 1) if len(t) else None
+        r = ad[ad["codigo_ce"] == cod]["resultado"]
+        for clave in ("Resuelta", "Persiste", "Nueva inconsistencia"):
+            fila[{"Resuelta": "Resueltas", "Persiste": "Persisten", "Nueva inconsistencia": "Nuevas"}[clave]] = int((r == clave).sum())
+        filas.append(fila)
+    df = pd.DataFrame(filas)
+    for col in [c for c in df.columns if c.startswith("Indicadores ")]:
+        df[col] = df[col].astype("Int64")                 # conteos sin decimales aunque falte una revisión
+    return df
+
+def resumen_por_indicador(ult, ad):
+    filas = []
+    for ind in sorted(ult["indicador"].unique(), key=orden_indicador):
+        g = ult[ult["indicador"] == ind]
+        r = ad[ad["indicador"] == ind]["resultado"]
+        filas.append({"Indicador": ind, "CE evaluados": g["codigo_ce"].nunique(),
+                      "CE con inconsistencia (inicial)": int(((g["tipo_revision"] == "Inicial") & (g["estado"] == "Inconsistente")).sum()),
+                      "CE con inconsistencia (corregida)": int(((g["tipo_revision"] == "Corregida") & (g["estado"] == "Inconsistente")).sum()),
+                      "Resueltas": int((r == "Resuelta").sum()), "Persisten": int((r == "Persiste").sum()),
+                      "Nuevas": int((r == "Nueva inconsistencia").sum())})
+    return pd.DataFrame(filas)
+
+def matriz_ce_indicador(ad):
+    if ad.empty:
+        return pd.DataFrame()
+    t = ad.assign(CE=ad["codigo_ce"] + " — " + ad["nombre_ce"].fillna(""), s=ad["resultado"].map(SIMBOLO_RESULTADO))
+    mat = t.pivot_table(index="CE", columns="indicador", values="s", aggfunc="first", fill_value="")
+    return mat[sorted(mat.columns, key=orden_indicador)]
+
+def excel_supervision(registro, ult, ad, por_ce, por_ind, matriz):
+    """Libro Excel con los resúmenes, el antes/después, la matriz, el registro completo y un gráfico."""
+    from openpyxl.chart import BarChart, Reference
+    from openpyxl.styles import Font, PatternFill, Alignment
+    salida = ad.rename(columns={"codigo_ce": "Código CE", "nombre_ce": "Centro escolar", "indicador": "Indicador",
+                                "hoja": "Hoja", "fecha_ini": "Fecha inicial", "estado_ini": "Estado inicial",
+                                "n_inconsistencias_ini": "Datos inconsistentes (inicial)", "detalle_ini": "Detalle inicial",
+                                "fecha_cor": "Fecha corregida", "estado_cor": "Estado corregida",
+                                "n_inconsistencias_cor": "Datos inconsistentes (corregida)", "detalle_cor": "Detalle corregida",
+                                "resultado": "Resultado"})
+    salida = salida[["Código CE", "Centro escolar", "Indicador", "Hoja", "Estado inicial", "Estado corregida", "Resultado",
+                     "Datos inconsistentes (inicial)", "Datos inconsistentes (corregida)", "Fecha inicial",
+                     "Fecha corregida", "Detalle inicial", "Detalle corregida"]]
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as w:
+        por_ce.to_excel(w, sheet_name="Resumen por CE", index=False)
+        por_ind.to_excel(w, sheet_name="Resumen por indicador", index=False)
+        salida.to_excel(w, sheet_name="Antes y después", index=False)
+        matriz.to_excel(w, sheet_name="Matriz CE x indicador")
+        registro.to_excel(w, sheet_name="Registro completo", index=False)
+        for ws in w.book.worksheets:                           # encabezados en azul y anchos legibles
+            for c in ws[1]:
+                c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F4E79")
+                c.alignment = Alignment(wrap_text=True, vertical="top")
+            for col in ws.columns:
+                largo = max((len(str(c.value)) for c in col if c.value is not None), default=8)
+                ws.column_dimensions[col[0].column_letter].width = min(60, max(10, largo + 2))
+            ws.freeze_panes = "B2" if ws.title == "Matriz CE x indicador" else "A2"
+        hoja = w.book["Resumen por indicador"]
+        if len(por_ind):
+            graf = BarChart()
+            graf.title, graf.y_axis.title = "CE con inconsistencias por indicador", "CE"
+            graf.add_data(Reference(hoja, min_col=3, max_col=4, min_row=1, max_row=len(por_ind) + 1), titles_from_data=True)
+            graf.set_categories(Reference(hoja, min_col=1, min_row=2, max_row=len(por_ind) + 1))
+            graf.width, graf.height = 26, 12
+            hoja.add_chart(graf, "J2")
+    return buf.getvalue()
+
+def mostrar_supervision():
+    import altair as alt
+    st.markdown("<div class='paso'><b>Supervisión · Registro de revisiones de los Centros Escolares</b>"
+                "Antes = autoevaluación inicial (con posibles inconsistencias). Después = autoevaluación corregida "
+                "por el equipo directivo. Se usa el registro más reciente de cada CE y tipo.</div>",
+                unsafe_allow_html=True)
+    if not registro_configurado():
+        st.error("El registro aún no está configurado: agregue registro_url y registro_token en los *Secrets* de la "
+                 "app (vea el archivo `secrets_ejemplo.toml`).")
+        return
+    if st.button("Actualizar datos", icon=":material/refresh:"):
+        leer_registro.clear()
+    try:
+        registro = leer_registro()
+    except Exception as e:
+        st.error(f"No se pudo leer el registro de Google Sheets: {e}")
+        return
+    if registro.empty:
+        st.info("Aún no hay revisiones registradas. Se agregan con «Registrar revisión» en la barra lateral de la "
+                "sección «Revisión del CE».")
+        return
+    nombres = registro.groupby("codigo_ce")["nombre_ce"].last().to_dict()
+    elegidos = st.multiselect("Centros escolares", sorted(nombres), format_func=lambda c: f"{c} — {nombres[c]}",
+                              placeholder="Todos los Centros Escolares")
+    if elegidos:
+        registro = registro[registro["codigo_ce"].isin(elegidos)]
+    ult = ultimo_por_tipo(registro)
+    ad = antes_despues(ult)
+    por_ce, por_ind, matriz = resumen_por_ce(ult, ad), resumen_por_indicador(ult, ad), matriz_ce_indicador(ad)
+    ini, cor = ult[ult["tipo_revision"] == "Inicial"], ult[ult["tipo_revision"] == "Corregida"]
+    pct = lambda t: f"{100 * (t['estado'] == 'Correcto').mean():.0f} %" if len(t) else "—"
+    k = st.columns(4)
+    k[0].metric("CE registrados", ult["codigo_ce"].nunique())
+    k[1].metric("CE con revisión corregida", cor["codigo_ce"].nunique())
+    k[2].metric("Indicadores correctos (inicial)", pct(ini))
+    k[3].metric("Indicadores correctos (corregida)", pct(cor))
+    r = ad["resultado"].value_counts()
+    k = st.columns(4)
+    k[0].metric("✅ Inconsistencias resueltas", int(r.get("Resuelta", 0)))
+    k[1].metric("❌ Inconsistencias que persisten", int(r.get("Persiste", 0)))
+    k[2].metric("⚠️ Inconsistencias nuevas", int(r.get("Nueva inconsistencia", 0)))
+    k[3].metric("⏳ Sin revisión corregida", int(r.get("Sin revisión corregida", 0)))
+
+    orden = sorted(ult["indicador"].unique(), key=orden_indicador)
+    st.markdown("<div class='interes-titulo'>CE con inconsistencias por indicador: antes y después</div>",
+                unsafe_allow_html=True)
+    d = por_ind.melt(id_vars="Indicador", value_vars=["CE con inconsistencia (inicial)", "CE con inconsistencia (corregida)"],
+                     var_name="Revisión", value_name="CE")
+    d["Revisión"] = d["Revisión"].str.extract(r"\((\w+)\)")[0].str.capitalize()
+    st.altair_chart(alt.Chart(d).mark_bar().encode(
+        x=alt.X("Indicador:N", sort=orden, title=None), xOffset=alt.XOffset("Revisión:N", sort=["Inicial", "Corregida"]),
+        y=alt.Y("CE:Q", title="CE con inconsistencia", axis=alt.Axis(tickMinStep=1)),
+        color=alt.Color("Revisión:N", scale=alt.Scale(domain=["Inicial", "Corregida"], range=["#F1A9A0", "#1F4E79"])),
+        tooltip=["Indicador", "Revisión", "CE"]).properties(height=320), use_container_width=True)
+
+    c1, c2 = st.columns(2)
+    with c1:
+        st.markdown("<div class='interes-titulo'>¿Qué pasó con las inconsistencias?</div>", unsafe_allow_html=True)
+        d = ad[ad["resultado"].isin(COLORES_RESULTADO)].groupby(["indicador", "resultado"]).size().reset_index(name="Casos")
+        if d.empty:
+            st.caption("No hay inconsistencias registradas.")
+        else:
+            st.altair_chart(alt.Chart(d).mark_bar().encode(
+                x=alt.X("indicador:N", sort=orden, title=None), y=alt.Y("Casos:Q", axis=alt.Axis(tickMinStep=1)),
+                color=alt.Color("resultado:N", title="Resultado", scale=alt.Scale(domain=list(COLORES_RESULTADO),
+                                                                                  range=list(COLORES_RESULTADO.values()))),
+                tooltip=["indicador", "resultado", "Casos"]).properties(height=300), use_container_width=True)
+    with c2:
+        st.markdown("<div class='interes-titulo'>% de indicadores correctos por CE</div>", unsafe_allow_html=True)
+        d = por_ce.melt(id_vars=["Código CE"], value_vars=["% correctos (inicial)", "% correctos (corregida)"],
+                        var_name="Revisión", value_name="% correctos").dropna()
+        d["Revisión"] = d["Revisión"].str.extract(r"\((\w+)\)")[0].str.capitalize()
+        st.altair_chart(alt.Chart(d).mark_bar().encode(
+            y=alt.Y("Código CE:N", title=None), yOffset=alt.YOffset("Revisión:N", sort=["Inicial", "Corregida"]),
+            x=alt.X("% correctos:Q", scale=alt.Scale(domain=[0, 100])),
+            color=alt.Color("Revisión:N", scale=alt.Scale(domain=["Inicial", "Corregida"], range=["#F1A9A0", "#1F4E79"])),
+            tooltip=["Código CE", "Revisión", "% correctos"]).properties(height=max(160, 46 * d["Código CE"].nunique())),
+            use_container_width=True)
+
+    st.markdown("<div class='interes-titulo'>Matriz por CE e indicador</div>", unsafe_allow_html=True)
+    st.caption("✅ correcto en ambas · ❌→✅ resuelta · ❌→❌ persiste · ✅→❌ nueva inconsistencia · "
+               "«falta corregida» = aún no se registró la autoevaluación corregida.")
+    st.dataframe(matriz, use_container_width=True)
+    with st.expander("Resumen por CE"):
+        st.dataframe(por_ce, use_container_width=True, hide_index=True)
+    with st.expander("Detalle de cada indicador (antes y después)"):
+        st.dataframe(ad[["codigo_ce", "nombre_ce", "indicador", "estado_ini", "estado_cor", "resultado", "detalle_ini",
+                         "detalle_cor"]].rename(columns={"codigo_ce": "Código CE", "nombre_ce": "Centro escolar",
+                                                         "indicador": "Indicador", "estado_ini": "Inicial",
+                                                         "estado_cor": "Corregida", "resultado": "Resultado",
+                                                         "detalle_ini": "Detalle inicial", "detalle_cor": "Detalle corregida"}),
+                     use_container_width=True, hide_index=True)
+    st.download_button("Exportar a Excel", excel_supervision(registro, ult, ad, por_ce, por_ind, matriz),
+                       f"supervision_autoevaluacion_{dt.datetime.now(ZONA_HORARIA):%Y%m%d_%H%M}.xlsx",
+                       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                       icon=":material/download:", type="primary")
+
+
 # =====================================================================
 # PARTE C · EJECUCIÓN
 # =====================================================================
@@ -2277,6 +2596,11 @@ def main():
         return
     if not pedir_contrasena():              # paso 2: contraseña de acceso
         return
+    if es_supervisor():                     # pestaña extra solo para los correos de supervisión
+        seccion = st.sidebar.radio("Sección", ["📄 Revisión del CE", "📊 Supervisión"], key="seccion")
+        if seccion == "📊 Supervisión":
+            mostrar_supervision()
+            return
     libro, auto, nombre_auto = elegir_archivo()   # paso 3: indicadores (1) y autoevaluación (2)
     if not libro:
         return
@@ -2299,6 +2623,7 @@ def main():
         elif not st.session_state.get("_resumen_visto"):
             st.session_state["_resumen_visto"] = True
             ventana_resumen(libro, estado, verif, comparacion, consolidado, auto if codigo_ok else None)
+    panel_registro(libro, auto, estado, codigo_ok)   # guarda el resultado para la pestaña de supervisión
     nombre = elegir_hoja(libro, estado)
     hoja = libro["hojas"][nombre]
     if verif:                               # Indicadores · Autoevaluación · Consolidado de la hoja seleccionada
