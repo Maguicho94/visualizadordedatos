@@ -852,6 +852,44 @@ def pedir_inicio_sesion():
     st.button("Iniciar sesión con Google", on_click=st.login, type="primary", icon=":material/login:")
     return False
 
+# Cuentas autorizadas: solo los correos de Google listados en Secrets pueden usar la página. La lista NO
+# está en el código; va en Secrets ANTES de [auth]:  correos_autorizados = ["persona@gmail.com", "otra@gmail.com"]
+def correos_autorizados():
+    """Conjunto de correos autorizados (en minúsculas, sin espacios). Acepta una lista o un texto separado por
+    comas, punto y coma o saltos de línea. Vacío si no está configurado."""
+    try:
+        valor = st.secrets.get("correos_autorizados", None)
+        if valor is None and "auth" in st.secrets:      # error común: la línea quedó debajo de [auth]
+            valor = st.secrets["auth"].get("correos_autorizados", None)
+    except Exception:
+        valor = None
+    if valor is None:
+        return set()
+    partes = re.split(r"[,;\s]+", valor) if isinstance(valor, str) else [str(v) for v in valor]
+    return {p.strip().strip("\"'").lower() for p in partes if p.strip().strip("\"'")}
+
+def verificar_correo():
+    """Paso 1b: la cuenta de Google con la que se inició sesión debe estar en correos_autorizados y tener el
+    correo verificado por Google. Se revisa en cada interacción: quitar un correo de la lista le corta el
+    acceso en su siguiente clic."""
+    autorizados = correos_autorizados()
+    if not autorizados:                                 # sin lista configurada nadie entra
+        st.error("La lista de cuentas autorizadas aún no está configurada. Agregue la línea correos_autorizados "
+                 "en los *Secrets* de la app (vea el archivo `secrets_ejemplo.toml`).")
+        return False
+    correo = str(st.user.get("email", "") or "").strip().lower()
+    verificado = st.user.get("email_verified", True) is not False
+    if correo and verificado and correo in autorizados:
+        return True
+    st.session_state.pop("acceso_ok", None)
+    olvidar_archivos()
+    st.markdown("<div class='veredicto mal'>⛔ <b style='display:inline'>Acceso no autorizado.</b> La cuenta "
+                f"«{esc(correo or 'sin correo')}» no tiene permiso para usar esta página. Cierre sesión e ingrese "
+                "con una cuenta autorizada, o solicite acceso al administrador.</div>", unsafe_allow_html=True)
+    st.button("Cerrar sesión e ingresar con otra cuenta", on_click=cerrar_sesion, type="primary",
+              icon=":material/logout:")
+    return False
+
 # Contraseña de acceso: el código NO contiene la contraseña ni su huella. La huella SHA-256 se guarda
 # solo en los Secrets de la app (línea  contrasena_sha256 = "..."  ANTES de la sección [auth]).
 INTENTOS_MAXIMOS = 5                            # intentos fallidos por cuenta de Google…
@@ -2125,6 +2163,8 @@ def main():
     st.markdown("<div class='cabecera'>Ejercitación modelada y autónoma: Autoevaluación"
                 "<span>Diagnóstico de directores · Visualizador de datos</span></div>", unsafe_allow_html=True)
     if not pedir_inicio_sesion():           # paso 1: cuenta de Google
+        return
+    if not verificar_correo():              # paso 1b: la cuenta debe estar en correos_autorizados
         return
     if not pedir_contrasena():              # paso 2: contraseña de acceso
         return
