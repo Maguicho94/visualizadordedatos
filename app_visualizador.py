@@ -840,6 +840,58 @@ def cerrar_sesion():
     olvidar_archivos()
     st.logout()
 
+# Recordatorio al salir sin registrar: «_registro_pendiente» (lo fija panel_registro) guarda el tipo de revisión
+# («Inicial» / «Corregida») que aún no se registra para este CE; es None si ya se registró o si no hay nada que registrar.
+def pedir_salida(accion):
+    """«Cerrar sesión» (accion="cerrar") y «Cambiar archivos» (accion="cambiar"): si la revisión está pendiente
+    de registrar, se pide abrir la ventana de recordatorio; si no, se hace de inmediato."""
+    if st.session_state.get("_registro_pendiente"):
+        st.session_state["_confirmar_salida"] = accion
+    elif accion == "cerrar":
+        cerrar_sesion()
+    else:
+        olvidar_archivos()
+
+@st.dialog("Recordatorio: registrar la revisión")
+def ventana_salida(accion, tipo):
+    t = tipo.lower()
+    st.markdown(f"Aún no ha registrado la **revisión {t}** de este Centro Escolar. Antes de "
+                f"{'cerrar sesión' if accion == 'cerrar' else 'cambiar los archivos'}, pulse "
+                f"**«💾 Registrar revisión {t}»** en la barra lateral para que supervisión vea el resultado.")
+    st.info("Si solo quiere visualizar datos, ignore este mensaje y continúe.")
+    c1, c2 = st.columns(2)
+    if c1.button("Volver para registrar", type="primary", use_container_width=True):
+        st.rerun()
+    if c2.button("Cerrar sesión sin registrar" if accion == "cerrar" else "Cambiar archivos sin registrar",
+                 use_container_width=True, on_click=cerrar_sesion if accion == "cerrar" else olvidar_archivos):
+        st.rerun()                          # la acción ya se hizo en on_click; esto cierra la ventana
+
+def vigilar_cierre_pagina(pendiente):
+    """Al refrescar o cerrar la pestaña con la revisión pendiente, el navegador pide confirmar la salida.
+    (El navegador muestra su propio mensaje; no permite poner un texto personalizado.) Los clics en botones
+    «Cerrar sesión…» no se bloquean: ese caso ya lo atiende ventana_salida."""
+    import streamlit.components.v1 as components
+    with st.sidebar:
+        components.html("""<script>(function(){try{
+ const w=window.parent; w.__registroPendiente=%s;
+ if(!w.__avisoCierre){ w.__avisoCierre=true;
+  w.document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('button');
+   if(b&&/Cerrar sesión/.test(b.innerText||'')) w.__salidaPermitida=Date.now();},true);
+  w.addEventListener('beforeunload',e=>{
+   if(w.__registroPendiente && Date.now()-(w.__salidaPermitida||0)>15000){e.preventDefault();e.returnValue='';}});
+ }}catch(err){}})();</script>""" % ("true" if pendiente else "false"), height=0)
+
+def atender_salida(hay_dialogo=False):
+    """Mantiene el aviso del navegador al día y, si se pulsó «Cerrar sesión» o «Cambiar archivos» con la
+    revisión pendiente, abre la ventana de recordatorio (Streamlit permite una sola ventana por ejecución)."""
+    pendiente = st.session_state.get("_registro_pendiente")
+    vigilar_cierre_pagina(pendiente)
+    if hay_dialogo:
+        return
+    accion = st.session_state.pop("_confirmar_salida", None)
+    if accion and pendiente:
+        ventana_salida(accion, pendiente)
+
 def pedir_inicio_sesion():
     """Paso 1: exige entrar con una cuenta de Google. Devuelve True si el usuario ya inició sesión."""
     if not login_configurado():
@@ -849,7 +901,7 @@ def pedir_inicio_sesion():
     if st.user.get("is_logged_in", False):
         st.sidebar.markdown(f"<div class='usuario'>👤 {esc(st.user.get('name', ''))}<br>"
                             f"<span>{esc(st.user.get('email', ''))}</span></div>", unsafe_allow_html=True)
-        st.sidebar.button("Cerrar sesión", on_click=cerrar_sesion, use_container_width=True)
+        st.sidebar.button("Cerrar sesión", on_click=pedir_salida, args=("cerrar",), use_container_width=True)
         return True
     st.markdown("<div class='paso'><b>Paso 1 · Iniciar sesión</b>"
                 "Ingrese con su cuenta de Gmail (Google) para continuar.</div>", unsafe_allow_html=True)
@@ -994,7 +1046,7 @@ def pedir_contrasena():
     return False
 
 CLAVES_ARCHIVOS = ("libro", "auto", "auto_nombre", "_resultado_horarios", "_resumen_visto", "tipo_revision",
-                   "_registro_hecho")
+                   "_registro_hecho", "_registro_pendiente", "_confirmar_salida")
 CLAVES_HORARIOS = ("_link_horario_director", "_link_horario_tge")   # ver fuente_horario (hoja C4.2)
 
 def claves_horario(clave):
@@ -1031,7 +1083,7 @@ def elegir_archivo():
         st.sidebar.caption(f"1. Indicadores: {libro['ruta']}")
         st.sidebar.caption(f"2. Autoevaluación: {st.session_state.get('auto_nombre') or 'no cargada'}")
         st.sidebar.caption(f"3. Revisión: {st.session_state.get('tipo_revision') or '—'}")
-        st.sidebar.button("Cambiar archivos", use_container_width=True, on_click=olvidar_archivos)
+        st.sidebar.button("Cambiar archivos", use_container_width=True, on_click=pedir_salida, args=("cambiar",))
         return libro, auto, st.session_state.get("auto_nombre", "")
     marco = st.empty()                      # el paso 3 se dibuja aquí y se borra al cargar bien los archivos
     with marco.container():
@@ -2365,6 +2417,7 @@ def panel_registro(libro, auto, estado, codigo_ok, aviso):
     """Barra lateral: botón para guardar el resultado de esta revisión en el registro de supervisión.
     En «aviso» (un espacio de la página principal) recuerda registrar la revisión o avisa que ya se registró."""
     st.sidebar.header("Registro para supervisión")
+    st.session_state["_registro_pendiente"] = None      # solo queda pendiente si abajo se ve que falta registrar
     if not registro_configurado():
         st.sidebar.caption("El registro para supervisión aún no está configurado en los Secrets.")
         return
@@ -2393,6 +2446,7 @@ def panel_registro(libro, auto, estado, codigo_ok, aviso):
             "vez. Si va a consultar los resultados de otro Centro Escolar o la otra revisión, pulse "
             "<b style='display:inline'>«Cambiar archivos»</b> en la barra lateral.</div>", unsafe_allow_html=True)
     else:
+        st.session_state["_registro_pendiente"] = tipo
         st.sidebar.caption(f"Revisión «{tipo}». Si corresponde, compare primero los horarios (hoja C4.2).")
         aviso.markdown(
             f"<div class='veredicto mal'>💾 <b style='display:inline'>Recuerde registrar la revisión {tipo.lower()}:</b> "
@@ -2733,10 +2787,12 @@ def main():
     if es_supervisor():                     # pestaña extra solo para los correos de supervisión
         seccion = st.sidebar.radio("Sección", ["📄 Revisión del CE", "📊 Supervisión"], key="seccion")
         if seccion == "📊 Supervisión":
+            atender_salida()                # recordatorio al cerrar sesión / cerrar la página sin registrar
             mostrar_supervision()
             return
     libro, auto, nombre_auto = elegir_archivo()   # paso 3: indicadores (1) y autoevaluación (2)
     if not libro:
+        atender_salida()
         return
     if libro["centro"]:
         st.markdown(f"<div class='centro'>{esc(libro['centro'])}</div>", unsafe_allow_html=True)
@@ -2752,13 +2808,17 @@ def main():
                 if auto and codigo_ok else None)
     comparacion = comparar()
     estado = concordancia_por_hoja(libro, verif, comparacion) if (verif or (auto and codigo_ok)) else {}
+    hay_dialogo = False
     if estado:                              # resumen: se abre solo al obtener los resultados y con un botón
         if st.sidebar.button("📋 Resumen de concordancia", use_container_width=True):
+            hay_dialogo = True
             ventana_resumen(libro, estado, verif, comparacion, consolidado, auto if codigo_ok else None)
         elif not st.session_state.get("_resumen_visto"):
             st.session_state["_resumen_visto"] = True
+            hay_dialogo = True
             ventana_resumen(libro, estado, verif, comparacion, consolidado, auto if codigo_ok else None)
     panel_registro(libro, auto, estado, codigo_ok, aviso)   # guarda el resultado para la pestaña de supervisión
+    atender_salida(hay_dialogo)             # recordatorio al cerrar sesión, cambiar archivos o cerrar la página
     nombre = elegir_hoja(libro, estado)
     hoja = libro["hojas"][nombre]
     if verif:                               # Indicadores · Autoevaluación · Consolidado de la hoja seleccionada
