@@ -1,6 +1,6 @@
 # =====================================================================
 # VISUALIZADOR DE DATOS – DIAGNÓSTICO DE DIRECTORES (versión web, Streamlit)
-# Lee un libro de Excel (link de Google Drive, archivo subido o ejemplo local)
+# Lee un libro de Excel (archivo subido o ejemplo local)
 # y muestra cada hoja en una página web.
 #
 # Para abrirla:   streamlit run app_visualizador.py
@@ -641,7 +641,7 @@ def comparar_autoevaluacion(libro, auto, consolidado, horarios):
                           "resultado": ind["resultado"], "conf": conf, "filas": filas}
     return resultado
 
-# A.7 Descarga desde Google Drive -----------------------------------------
+# A.7 Descarga desde Google Drive (solo para el consolidado configurado en Secrets: consolidado_drive) ------
 def id_de_drive(link):
     """Extrae el ID del archivo de un link de Google Drive / Google Sheets."""
     for patron in (r"/d/([A-Za-z0-9_-]{20,})", r"[?&]id=([A-Za-z0-9_-]{20,})"):
@@ -1047,31 +1047,24 @@ def pedir_contrasena():
 
 CLAVES_ARCHIVOS = ("libro", "auto", "auto_nombre", "_resultado_horarios", "_resumen_visto", "tipo_revision",
                    "_registro_hecho", "_registro_pendiente", "_confirmar_salida")
-CLAVES_HORARIOS = ("_link_horario_director", "_link_horario_tge")   # ver fuente_horario (hoja C4.2)
+CLAVES_HORARIOS = ("_horario_director", "_horario_tge")   # ver fuente_horario (hoja C4.2)
 
 def claves_horario(clave):
-    """Todo lo que fuente_horario guarda en la sesión para un archivo de horarios (link, archivo subido,
-    origen elegido y los propios controles)."""
-    return (clave, f"{clave}_origen", f"{clave}_archivo", f"{clave}_en_uploader",
-            f"w{clave}_origen", f"w{clave}_link", f"w{clave}_subir")
+    """Todo lo que fuente_horario guarda en la sesión para un archivo de horarios (archivo subido y el control)."""
+    return (f"{clave}_archivo", f"{clave}_en_uploader", f"w{clave}_subir")
 
 def origen_archivo(clave, con_ejemplo=False):
-    """Radio «Subir archivo / Link de Google Drive» con su campo. Devuelve una función que, al llamarla,
-    entrega (bytes, nombre) del archivo elegido, o (None, "") si no se eligió nada."""
-    opciones = ["Subir archivo", "Link de Google Drive"]
+    """Campo para subir el Excel desde la computadora (con con_ejemplo, también la opción «Archivo de ejemplo»
+    si ese archivo existe junto a la app). Devuelve una función que, al llamarla, entrega (bytes, nombre) del
+    archivo elegido, o (None, "") si no se eligió nada."""
     if con_ejemplo and os.path.exists(ARCHIVO_EJEMPLO):
-        opciones.append("Archivo de ejemplo")
-    origen = st.radio("Origen", opciones, horizontal=True, label_visibility="collapsed", key=f"origen_{clave}")
-    if origen == "Subir archivo":
-        subido = st.file_uploader("Excel (.xlsx)", type=["xlsx", "xlsm"], key=f"subir_{clave}")
-        return lambda: (subido.getvalue(), subido.name) if subido else (None, "")
-    if origen == "Link de Google Drive":
-        link = st.text_input("Link del archivo en Google Drive", key=f"link_{clave}",
-                             placeholder="https://drive.google.com/file/d/…")
-        st.caption("El archivo debe estar compartido como «Cualquier persona con el enlace».")
-        return lambda: (descargar_de_drive(link.strip()), "Google Drive") if link.strip() else (None, "")
-    st.caption(f"Se usará {os.path.basename(ARCHIVO_EJEMPLO)}.")
-    return lambda: (open(ARCHIVO_EJEMPLO, "rb").read(), os.path.basename(ARCHIVO_EJEMPLO))
+        origen = st.radio("Origen", ["Subir archivo", "Archivo de ejemplo"], horizontal=True,
+                          label_visibility="collapsed", key=f"origen_{clave}")
+        if origen == "Archivo de ejemplo":
+            st.caption(f"Se usará {os.path.basename(ARCHIVO_EJEMPLO)}.")
+            return lambda: (open(ARCHIVO_EJEMPLO, "rb").read(), os.path.basename(ARCHIVO_EJEMPLO))
+    subido = st.file_uploader("Excel (.xlsx)", type=["xlsx", "xlsm"], key=f"subir_{clave}")
+    return lambda: (subido.getvalue(), subido.name) if subido else (None, "")
 
 def elegir_archivo():
     """Paso 3: (1) archivo de indicadores del CE y (2) autoevaluación del CE, ambos obligatorios; se cargan con
@@ -1107,7 +1100,7 @@ def pedir_archivos():
     """Pantalla del paso 3. Devuelve (libro, autoevaluación, nombre, tipo) al pulsar «Continuar» con los dos
     archivos válidos, del mismo CE y con el tipo de revisión elegido; si no, None (los errores se muestran en pantalla)."""
     st.markdown("<div class='paso'><b>Paso 3 · Archivos del Centro Escolar</b>"
-                "Los dos archivos son obligatorios: suba cada Excel (.xlsx) o escriba su link de Google Drive, indique "
+                "Los dos archivos son obligatorios: suba cada Excel (.xlsx), indique "
                 "qué autoevaluación revisa y pulse «Continuar».</div>",
                 unsafe_allow_html=True)
     st.markdown("<div class='interes-titulo'>1. Subir archivo de indicadores del Centro Escolar (obligatorio)</div>",
@@ -1133,7 +1126,7 @@ def pedir_archivos():
     try:
         contenido, nombre = elegir_indicadores()
         if not contenido:
-            st.error("Falta el paso 1: suba el archivo de indicadores del Centro Escolar o pegue su link.")
+            st.error("Falta el paso 1: suba el archivo de indicadores del Centro Escolar.")
             return None
         libro = cargar_libro(contenido, nombre)
     except Exception as e:
@@ -1143,7 +1136,7 @@ def pedir_archivos():
     try:
         contenido, nombre_auto = elegir_auto()
         if not contenido:
-            st.error("Falta el punto 2: suba la autoevaluación del Centro Escolar o pegue su link. Es obligatoria.")
+            st.error("Falta el punto 2: suba la autoevaluación del Centro Escolar. Es obligatoria.")
             return None
         auto = leer_autoevaluacion(contenido)
     except Exception as e:
@@ -1545,7 +1538,7 @@ def mostrar_datos_redactados(libro, nombre_hoja, comparacion):
                 f" &nbsp;·&nbsp; Estado del dato: <b>{esc(datos['estado_dato'] or '—')}</b> &nbsp;·&nbsp; "
                 f"Resultado de la métrica en la autoevaluación: <b>{esc(res_txt)}</b></div>", unsafe_allow_html=True)
     if horarios and not any(f[3][0] == "valor" for f in datos["filas"]):
-        st.caption("Para comparar, cargue arriba los horarios del Director y del TGE (link de Drive o archivo .xlsx).")
+        st.caption("Para comparar, suba arriba los horarios del Director y del TGE (archivos .xlsx).")
 
 # B.3d Resumen de concordancia por hoja (marcas ✅/❌ en la lista y ventana de resumen) ----------
 def concordancia_por_hoja(libro, verif, comparacion):
@@ -1938,7 +1931,7 @@ def dibujar_informe(libro, estado, verif, comparacion, consolidado=None, auto=No
     incorrectas = [n for n in libro["hojas"] if estado.get(n)]
     sin_comparar = len(libro["hojas"]) - len(correctas) - len(incorrectas)
     lz = LienzoInforme()
-    lz.banda("Resumen de concordancia", "Ejercitación modelada y autónoma: Autoevaluación · Diagnóstico de directores")
+    lz.banda("Resumen de concordancia", "Instrumento de verificación del proceso de autoevaluación de los Centros Escolares")
     lz.texto(libro["centro"] or "Centro escolar sin identificar", 22, COLORES["primario"], True, despues=2)
     lz.texto(f"Indicadores: {libro['ruta']}  ·  Autoevaluación: {st.session_state.get('auto_nombre') or 'no cargada'}"
              f"  ·  Consolidado: {'cargado' if verif else 'no cargado'}", 16, COLORES["texto_suave"], despues=2)
@@ -2207,23 +2200,11 @@ def html_horario(filas, lado):
            f"<tbody>{cuerpo}</tbody></table></div>"
 
 def fuente_horario(etiqueta, clave, ayuda):
-    """Link de Google Drive o archivo .xlsx subido para un archivo de horarios. Lo elegido se conserva al
-    cambiar de hoja (los widgets se borran al no mostrarse, por eso se guarda aparte en la sesión).
-    Devuelve una función que entrega los bytes del Excel, o None si aún no se eligió nada."""
+    """Archivo .xlsx de horarios subido desde la computadora. Se conserva al cambiar de hoja (los widgets se
+    borran al no mostrarse, por eso se guarda aparte en la sesión).
+    Devuelve una función que entrega los bytes del Excel, o None si aún no se subió nada."""
     st.markdown(f"**{etiqueta}**")
-    opciones = ["Link de Google Drive", "Subir archivo"]
-    k_origen, k_link, k_subir = f"w{clave}_origen", f"w{clave}_link", f"w{clave}_subir"
-    if k_origen not in st.session_state:                 # se restaura lo elegido antes de cambiar de hoja
-        st.session_state[k_origen] = st.session_state.get(f"{clave}_origen", opciones[0])
-    if k_link not in st.session_state:
-        st.session_state[k_link] = st.session_state.get(clave, "")
-    origen = st.radio(etiqueta, opciones, horizontal=True, label_visibility="collapsed", key=k_origen)
-    st.session_state[f"{clave}_origen"] = origen
-    if origen == "Link de Google Drive":
-        link = st.text_input("Link del archivo en Google Drive", key=k_link, help=ayuda,
-                             placeholder="https://drive.google.com/file/d/…").strip()
-        st.session_state[clave] = link
-        return (lambda: descargar_de_drive(link)) if link else None
+    k_subir = f"w{clave}_subir"
     ya_mostrado = k_subir in st.session_state           # False recién vuelto de otra hoja
     tenia_archivo = st.session_state.get(f"{clave}_en_uploader", False)
     subido = st.file_uploader("Excel (.xlsx)", type=["xlsx", "xlsm"], key=k_subir, help=ayuda)
@@ -2241,8 +2222,7 @@ def fuente_horario(etiqueta, clave, ayuda):
 
 def mostrar_comparacion_horarios():
     st.markdown("<div class='interes-titulo'>Comparación de horarios: Director vs TGE</div>"
-                "<div class='paso'>Para cada archivo de horarios, pegue su link de Google Drive (compartido como "
-                "«Cualquier persona con el enlace») o suba el archivo Excel (.xlsx). Se contrastan por grado "
+                "<div class='paso'>Suba el archivo Excel (.xlsx) de cada horario. Se contrastan por grado "
                 "las asignaturas <b style='display:inline'>MATEMATICA, LENGUAJE, RE-MATEMATICA y RE-LENGUAJE</b>; "
                 "las demás se muestran en gris y no se comparan. No cuentan como diferencia las mayúsculas, "
                 "tildes ni plurales (Matemáticas = Matemática), y «Remediación», «Refuerzo» y «RE» se toman "
@@ -2250,13 +2230,13 @@ def mostrar_comparacion_horarios():
                 unsafe_allow_html=True)
     c1, c2 = st.columns(2)
     with c1:
-        fuente_d = fuente_horario("1. Horarios proporcionados por el Director", "_link_horario_director",
+        fuente_d = fuente_horario("1. Horarios proporcionados por el Director", "_horario_director",
                                   "Excel con una hoja por grado/sección (HORA, LUNES … VIERNES).")
     with c2:
-        fuente_t = fuente_horario("2. Horarios validados por el TGE", "_link_horario_tge",
+        fuente_t = fuente_horario("2. Horarios validados por el TGE", "_horario_tge",
                                   "Excel con una hoja por grado/sección (HORA, LUNES … VIERNES).")
     if not (fuente_d and fuente_t):
-        st.caption("Cuando estén los dos archivos (link o archivo subido) se mostrará la comparación.")
+        st.caption("Cuando estén subidos los dos archivos se mostrará la comparación.")
         return
     try:
         hor_d = leer_horarios(fuente_d())
