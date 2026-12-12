@@ -1022,15 +1022,15 @@ def origen_archivo(clave, con_ejemplo=False):
     return lambda: (open(ARCHIVO_EJEMPLO, "rb").read(), os.path.basename(ARCHIVO_EJEMPLO))
 
 def elegir_archivo():
-    """Paso 3: (1) archivo de indicadores del CE y (2) autoevaluación del CE; se cargan con «Continuar».
-    Devuelve (libro, autoevaluación o None, nombre del archivo de autoevaluación). Quedan guardados en la
+    """Paso 3: (1) archivo de indicadores del CE y (2) autoevaluación del CE, ambos obligatorios; se cargan con
+    «Continuar». Devuelve (libro, autoevaluación, nombre del archivo de autoevaluación). Quedan guardados en la
     sesión y en la barra lateral aparece «Cambiar archivos» para volver a este paso."""
     if st.session_state.get("libro"):
         libro, auto = st.session_state["libro"], st.session_state.get("auto")
         st.sidebar.header("Archivos cargados")
         st.sidebar.caption(f"1. Indicadores: {libro['ruta']}")
         st.sidebar.caption(f"2. Autoevaluación: {st.session_state.get('auto_nombre') or 'no cargada'}")
-        st.sidebar.caption(f"3. Revisión: {st.session_state.get('tipo_revision', 'Inicial')}")
+        st.sidebar.caption(f"3. Revisión: {st.session_state.get('tipo_revision') or '—'}")
         st.sidebar.button("Cambiar archivos", use_container_width=True, on_click=olvidar_archivos)
         return libro, auto, st.session_state.get("auto_nombre", "")
     marco = st.empty()                      # el paso 3 se dibuja aquí y se borra al cargar bien los archivos
@@ -1052,22 +1052,28 @@ def olvidar_archivos():
         st.session_state.pop(clave, None)
 
 def pedir_archivos():
-    """Pantalla del paso 3. Devuelve (libro, autoevaluación o None, nombre) al pulsar «Continuar» con
-    archivos válidos y del mismo CE; si no, None (los errores se muestran en pantalla)."""
+    """Pantalla del paso 3. Devuelve (libro, autoevaluación, nombre, tipo) al pulsar «Continuar» con los dos
+    archivos válidos, del mismo CE y con el tipo de revisión elegido; si no, None (los errores se muestran en pantalla)."""
     st.markdown("<div class='paso'><b>Paso 3 · Archivos del Centro Escolar</b>"
-                "Suba cada archivo Excel (.xlsx) o escriba su link de Google Drive y pulse «Continuar».</div>",
+                "Los dos archivos son obligatorios: suba cada Excel (.xlsx) o escriba su link de Google Drive, indique "
+                "qué autoevaluación revisa y pulse «Continuar».</div>",
                 unsafe_allow_html=True)
-    st.markdown("<div class='interes-titulo'>1. Subir archivo de indicadores del Centro Escolar</div>",
+    st.markdown("<div class='interes-titulo'>1. Subir archivo de indicadores del Centro Escolar (obligatorio)</div>",
                 unsafe_allow_html=True)
     elegir_indicadores = origen_archivo("indicadores", con_ejemplo=True)
-    st.markdown("<div class='interes-titulo'>2. Subir autoevaluación del Centro Escolar</div>",
+    st.markdown("<div class='interes-titulo'>2. Subir autoevaluación del Centro Escolar (obligatorio)</div>",
                 unsafe_allow_html=True)
     st.caption("Archivo con las hojas «A-B Datos» y «Datos de métricas». Debe corresponder al mismo "
                "Centro Escolar (mismo código).")
     elegir_auto = origen_archivo("autoevaluacion")
     st.markdown("<div class='interes-titulo'>3. ¿Qué autoevaluación está revisando?</div>", unsafe_allow_html=True)
     tipo = st.radio("Tipo de revisión", list(TIPOS_REVISION), format_func=TIPOS_REVISION.get, key="w_tipo_revision",
-                    label_visibility="collapsed")
+                    label_visibility="collapsed", index=None)        # sin opción marcada: el usuario debe elegir
+    if tipo is None:
+        st.markdown("<div class='veredicto mal'>🔔 <b style='display:inline'>Recordatorio:</b> seleccione si la "
+                    "autoevaluación que va a revisar es la <b style='display:inline'>Inicial</b> o la "
+                    "<b style='display:inline'>Corregida</b>. Es obligatorio.</div>",
+                    unsafe_allow_html=True)
     st.caption("Cargue primero la autoevaluación inicial (con posibles inconsistencias) y, cuando el equipo directivo "
                "la corrija, vuelva a cargarla como «Corregida». Así supervisión ve el antes y el después.")
     if not st.button("Continuar", type="primary", icon=":material/arrow_forward:"):
@@ -1084,10 +1090,15 @@ def pedir_archivos():
     auto, nombre_auto = None, ""
     try:
         contenido, nombre_auto = elegir_auto()
-        if contenido:
-            auto = leer_autoevaluacion(contenido)
+        if not contenido:
+            st.error("Falta el punto 2: suba la autoevaluación del Centro Escolar o pegue su link. Es obligatoria.")
+            return None
+        auto = leer_autoevaluacion(contenido)
     except Exception as e:
         st.error(f"Autoevaluación: {e}")
+        return None
+    if tipo is None:
+        st.error("Falta el punto 3: indique si la autoevaluación que está revisando es la Inicial o la Corregida.")
         return None
     if auto and not concordancia_autoevaluacion(libro, auto)[0]:
         st.error(f"La autoevaluación corresponde a «{auto['nombre'] or 'sin nombre'}» (código "
@@ -2337,8 +2348,22 @@ def filas_registro(libro, auto, estado, tipo):
                           " | ".join(problemas)[:4000]])
     return filas
 
-def panel_registro(libro, auto, estado, codigo_ok):
-    """Barra lateral: botón para guardar el resultado de esta revisión en el registro de supervisión."""
+def registro_previo(codigo, tipo):
+    """(fecha, registrado_por) del registro más reciente de este CE y tipo en la hoja de supervisión, o None.
+    Si la hoja no responde, se devuelve None (el aviso se basa entonces solo en esta sesión)."""
+    try:
+        reg = leer_registro()
+    except Exception:
+        return None
+    previo = reg[(reg["codigo_ce"] == codigo) & (reg["tipo_revision"] == tipo)]
+    if previo.empty:
+        return None
+    ultimo = previo.loc[previo["registro_id"].idxmax()]
+    return ultimo["fecha"], ultimo["registrado_por"]
+
+def panel_registro(libro, auto, estado, codigo_ok, aviso):
+    """Barra lateral: botón para guardar el resultado de esta revisión en el registro de supervisión.
+    En «aviso» (un espacio de la página principal) recuerda registrar la revisión o avisa que ya se registró."""
     st.sidebar.header("Registro para supervisión")
     if not registro_configurado():
         st.sidebar.caption("El registro para supervisión aún no está configurado en los Secrets.")
@@ -2346,13 +2371,7 @@ def panel_registro(libro, auto, estado, codigo_ok):
     if not (auto and codigo_ok and estado):
         st.sidebar.caption("Cargue la autoevaluación del CE para poder registrar la revisión.")
         return
-    tipo = st.session_state.get("tipo_revision", "Inicial")
-    hecho = st.session_state.get("_registro_hecho")
-    if hecho:
-        st.sidebar.caption(f"✔ Ya registrada como «{hecho[0]}» ({hecho[1]}). Si cambió algo, puede registrar de "
-                           "nuevo: supervisión usa el registro más reciente.")
-    else:
-        st.sidebar.caption(f"Revisión «{tipo}». Si corresponde, compare primero los horarios (hoja C4.2).")
+    tipo = st.session_state.get("tipo_revision") or "Inicial"
     if st.sidebar.button(f"💾 Registrar revisión {tipo.lower()}", use_container_width=True):
         try:
             filas = filas_registro(libro, auto, estado, tipo)
@@ -2362,10 +2381,26 @@ def panel_registro(libro, auto, estado, codigo_ok):
             st.sidebar.success(f"Registrada: {len(filas)} indicadores, {inconsistentes} con inconsistencias.")
         except Exception as e:
             st.sidebar.error(f"No se pudo registrar: {e}")
+    hecho = st.session_state.get("_registro_hecho")
+    previo = (hecho[1], "usted, en esta sesión") if hecho and hecho[0] == tipo else registro_previo(codigo_ce(libro), tipo)
+    if previo:
+        fecha, quien = previo
+        st.sidebar.caption(f"✔ La revisión «{tipo}» de este CE ya está registrada ({fecha}). No es necesario volver a "
+                           "guardarla; solo regístrela de nuevo si cambió algo (supervisión usa la más reciente).")
+        aviso.markdown(
+            f"<div class='veredicto bien'>✅ <b style='display:inline'>La revisión {tipo.lower()} de este Centro Escolar "
+            f"ya fue registrada</b> ({esc(fecha)}{' · ' + esc(quien) if quien else ''}). Ya no es necesario guardarla otra "
+            "vez. Si va a consultar los resultados de otro Centro Escolar o la otra revisión, pulse "
+            "<b style='display:inline'>«Cambiar archivos»</b> en la barra lateral.</div>", unsafe_allow_html=True)
+    else:
+        st.sidebar.caption(f"Revisión «{tipo}». Si corresponde, compare primero los horarios (hoja C4.2).")
+        aviso.markdown(
+            f"<div class='veredicto mal'>💾 <b style='display:inline'>Recuerde registrar la revisión {tipo.lower()}:</b> "
+            f"cuando termine de revisar, pulse <b style='display:inline'>«💾 Registrar revisión {tipo.lower()}»</b> en la "
+            "barra lateral para que supervisión vea el resultado.<br><i>Si solo está consultando datos, no es necesario "
+            "guardar.</i></div>", unsafe_allow_html=True)
 
 # B.7 Pestaña de supervisión: analítica del antes (inicial) y el después (corregida) ----------
-COLORES_RESULTADO = {"Resuelta": "#548235", "Persiste": "#B42318", "Nueva inconsistencia": "#ED7D31",
-                     "Sin revisión corregida": "#8497B0"}
 SIMBOLO_RESULTADO = {"Correcto en ambas": "✅", "Resuelta": "❌→✅", "Persiste": "❌→❌", "Nueva inconsistencia": "✅→❌",
                      "Sin revisión corregida": "❌ (falta corregida)", "Correcto (sin revisión corregida)": "✅ (falta corregida)",
                      "Sin revisión inicial": "(solo corregida)"}
@@ -2455,12 +2490,10 @@ def matriz_ce_indicador(ad):
 # Avance del proceso: qué CE del consolidado ya registraron su revisión inicial y su revisión corregida.
 ESTADOS_AVANCE = {"Inicial y corregida": "#1F4E79", "Solo inicial (falta corregida)": "#9DC3E6",
                   "Solo corregida (falta inicial)": "#FFC000", "Sin registrar": "#D9D9D9"}
-# Resultados que siguen pendientes de solución (para el mapa de calor y el top de CE).
+# Resultados que siguen pendientes de solución (para el mapa de calor).
 PENDIENTES = {"Persiste": "#B42318", "Nueva inconsistencia": "#ED7D31", "Sin revisión corregida": "#F1A9A0"}
 COLORES_MAPA = {"Correcto en ambas": "#A9D08E", "Resuelta": "#548235", "Correcto (sin revisión corregida)": "#E2EFDA",
                 **PENDIENTES, "Sin revisión inicial": "#BFBFBF"}
-RANGOS_CORRECTOS = ["0–49 %", "50–69 %", "70–89 %", "90–99 %", "100 %"]
-COLORES_CAMBIO = {"Mejoró": "#548235", "Sin cambio": "#8497B0", "Empeoró": "#B42318"}
 
 def consolidado_de_secrets():
     """Consolidado configurado en Secrets (consolidado_drive o consolidado_ruta), sin dibujar nada; o None."""
@@ -2511,11 +2544,6 @@ def etiqueta_ce(codigo, nombre, largo=38):
     nombre = "" if pd.isna(nombre) else str(nombre)
     t = f"{codigo} — {nombre}".strip(" —")
     return t if len(t) <= largo else t[:largo - 1] + "…"
-
-def rango_correctos(p):
-    if p >= 100:
-        return RANGOS_CORRECTOS[4]
-    return RANGOS_CORRECTOS[0 if p < 50 else 1 if p < 70 else 2 if p < 90 else 3]
 
 def excel_supervision(registro, ult, ad, por_ce, por_ind, matriz, avance):
     """Libro Excel con el avance, los resúmenes, el antes/después, la matriz, el registro completo y un gráfico."""
@@ -2640,102 +2668,6 @@ def mostrar_supervision():
     k[5].metric("⏳ Sin corregida", int(r.get("Sin revisión corregida", 0)))
 
     orden = sorted(ult["indicador"].unique(), key=orden_indicador)
-    revision = alt.Scale(domain=["Inicial", "Corregida"], range=["#F1A9A0", "#1F4E79"])
-
-    # % de CE con inconsistencia por indicador ------------------------------------------------------
-    st.markdown("<div class='interes-titulo'>% de CE con inconsistencia por indicador: antes y después</div>",
-                unsafe_allow_html=True)
-    d = pd.concat([x for x in [por_ind[["Indicador", f"% CE con inconsistencia ({t.lower()})", f"CE con inconsistencia ({t.lower()})",
-                            f"CE con revisión {t.lower()}"]].set_axis(["Indicador", "pct", "CE", "Evaluados"], axis=1)
-                   .assign(Revisión=t).dropna(subset=["pct"]) for t in TIPOS_REVISION] if len(x)])
-    st.altair_chart(alt.Chart(d).mark_bar().encode(
-        x=alt.X("Indicador:N", sort=orden, title=None), xOffset=alt.XOffset("Revisión:N", sort=["Inicial", "Corregida"]),
-        y=alt.Y("pct:Q", title="% de CE con inconsistencia", scale=alt.Scale(domain=[0, 100])),
-        color=alt.Color("Revisión:N", scale=revision),
-        tooltip=["Indicador", "Revisión", alt.Tooltip("pct:Q", title="% de CE"), alt.Tooltip("CE:Q", title="CE con inconsistencia"),
-                 alt.Tooltip("Evaluados:Q", title="CE con esta revisión")]).properties(height=320),
-        use_container_width=True)
-    st.caption("El % se calcula sobre los CE que ya registraron cada revisión.")
-
-    c1, c2 = st.columns(2)
-    with c1:                                         # 100 %: qué pasó con las inconsistencias de cada indicador
-        st.markdown("<div class='interes-titulo'>¿Qué pasó con las inconsistencias?</div>", unsafe_allow_html=True)
-        d = ad[ad["resultado"].isin(COLORES_RESULTADO)].groupby(["indicador", "resultado"]).size().reset_index(name="Casos")
-        if d.empty:
-            st.caption("No hay inconsistencias registradas.")
-        else:
-            d["orden"] = d["resultado"].map(list(COLORES_RESULTADO).index)
-            st.altair_chart(alt.Chart(d).mark_bar().encode(
-                x=alt.X("indicador:N", sort=orden, title=None),
-                y=alt.Y("Casos:Q", stack="normalize", axis=alt.Axis(format="%", title="% de las inconsistencias")),
-                color=alt.Color("resultado:N", title="Resultado", legend=alt.Legend(orient="bottom", columns=2),
-                                scale=alt.Scale(domain=list(COLORES_RESULTADO), range=list(COLORES_RESULTADO.values()))),
-                order=alt.Order("orden:Q"),
-                tooltip=["indicador", "resultado", "Casos"]).properties(height=320),
-                use_container_width=True)
-    with c2:                                         # top 15 CE con más inconsistencias pendientes
-        st.markdown("<div class='interes-titulo'>15 CE con más inconsistencias pendientes</div>", unsafe_allow_html=True)
-        p = ad[ad["resultado"].isin(PENDIENTES)]
-        if p.empty:
-            st.caption("Ningún CE tiene inconsistencias pendientes.")
-        else:
-            total = p.groupby("codigo_ce").size().sort_values(ascending=False, kind="stable").head(15)
-            p = p[p["codigo_ce"].isin(total.index)]
-            d = p.groupby(["codigo_ce", "resultado"]).size().reset_index(name="Indicadores")
-            nombre = p.groupby("codigo_ce")["nombre_ce"].first()
-            d["CE"] = [etiqueta_ce(c, nombre.get(c)) for c in d["codigo_ce"]]
-            orden_top = [etiqueta_ce(c, nombre.get(c)) for c in total.index]
-            st.altair_chart(alt.Chart(d).mark_bar().encode(
-                y=alt.Y("CE:N", sort=orden_top, title=None, axis=alt.Axis(labelLimit=260)),
-                x=alt.X("Indicadores:Q", title="Indicadores pendientes", axis=alt.Axis(tickMinStep=1)),
-                color=alt.Color("resultado:N", title="Pendiente", legend=alt.Legend(orient="bottom", columns=2),
-                                scale=alt.Scale(domain=list(PENDIENTES), range=list(PENDIENTES.values()))),
-                tooltip=["CE", "resultado", "Indicadores"]).properties(height=max(160, 22 * len(orden_top))),
-                use_container_width=True)
-            st.caption("Pendiente = persiste, nueva o aún sin revisión corregida.")
-
-    c1, c2 = st.columns(2)
-    col_i, col_c = "% correctos (inicial)", "% correctos (corregida)"
-    with c1:                                         # dispersión: cada punto es un CE (o varios con el mismo valor)
-        st.markdown("<div class='interes-titulo'>Antes vs después por CE</div>", unsafe_allow_html=True)
-        d = por_ce.dropna(subset=[col_i, col_c]) if len(por_ce) else por_ce
-        if d.empty:
-            st.caption("Aún no hay CE con revisión inicial y corregida.")
-        else:
-            d = d.assign(x=d[col_i], y=d[col_c], Cambio=[("Mejoró" if b > a else "Empeoró" if b < a else "Sin cambio")
-                                                         for a, b in zip(d[col_i], d[col_c])])
-            d = d.groupby(["x", "y", "Cambio"]).agg(
-                CE=("Código CE", "size"),
-                Centros=("Código CE", lambda s: ", ".join(s.head(6)) + (f" y {len(s) - 6} más" if len(s) > 6 else ""))
-            ).reset_index()
-            diagonal = alt.Chart(pd.DataFrame({"x": [0, 100], "y": [0, 100]})).mark_line(
-                strokeDash=[5, 4], color="#8497B0").encode(x="x:Q", y="y:Q")
-            puntos = alt.Chart(d).mark_circle(opacity=0.75, stroke="white", strokeWidth=1).encode(
-                x=alt.X("x:Q", title="% de indicadores correctos (inicial)", scale=alt.Scale(domain=[0, 100])),
-                y=alt.Y("y:Q", title="% de indicadores correctos (corregida)", scale=alt.Scale(domain=[0, 100])),
-                size=alt.Size("CE:Q", title="CE", scale=alt.Scale(range=[60, 900]), legend=alt.Legend(orient="bottom")),
-                color=alt.Color("Cambio:N", title=None, legend=alt.Legend(orient="bottom"),
-                                scale=alt.Scale(domain=list(COLORES_CAMBIO), range=list(COLORES_CAMBIO.values()))),
-                tooltip=[alt.Tooltip("x:Q", title="% inicial"), alt.Tooltip("y:Q", title="% corregida"),
-                         alt.Tooltip("CE:Q", title="N.° de CE"), alt.Tooltip("Centros:N", title="Códigos")])
-            st.altair_chart((diagonal + puntos).properties(height=340), use_container_width=True)
-            st.caption("Sobre la línea punteada: el CE mejoró; en la línea: sin cambio; debajo: empeoró. "
-                       "Un punto más grande reúne varios CE con los mismos valores.")
-    with c2:                                         # histograma: cómo se distribuyen los CE antes y después
-        st.markdown("<div class='interes-titulo'>CE según su % de indicadores correctos</div>", unsafe_allow_html=True)
-        filas = [(t, rango_correctos(v)) for t in TIPOS_REVISION for v in
-                 (por_ce[f"% correctos ({t.lower()})"].dropna() if len(por_ce) else [])]
-        if not filas:
-            st.caption("Sin datos.")
-        else:
-            d = pd.DataFrame(filas, columns=["Revisión", "Rango"]).value_counts().reset_index(name="CE")
-            st.altair_chart(alt.Chart(d).mark_bar().encode(
-                x=alt.X("Rango:N", sort=RANGOS_CORRECTOS, title="% de indicadores correctos", axis=alt.Axis(labelAngle=0)),
-                xOffset=alt.XOffset("Revisión:N", sort=["Inicial", "Corregida"]),
-                y=alt.Y("CE:Q", title="N.° de CE", axis=alt.Axis(tickMinStep=1)),
-                color=alt.Color("Revisión:N", scale=revision, legend=alt.Legend(orient="bottom")),
-                tooltip=["Revisión", "Rango", "CE"]).properties(height=340), use_container_width=True)
-            st.caption("Si la corrección funciona, las barras azules se concentran a la derecha.")
 
     # Mapa de calor CE × indicador -------------------------------------------------------------------
     st.markdown("<div class='interes-titulo'>Mapa por CE e indicador</div>", unsafe_allow_html=True)
@@ -2814,6 +2746,7 @@ def main():
     if auto:
         codigo_ok, nombre_ok = concordancia_autoevaluacion(libro, auto)
         mostrar_concordancia(libro, auto, nombre_auto, codigo_ok, nombre_ok)
+    aviso = st.empty()                      # recordatorio de registrar la revisión (lo llena panel_registro)
     def comparar():                         # None = no hay autoevaluación del mismo CE
         return (comparar_autoevaluacion(libro, auto, consolidado, st.session_state.get("_resultado_horarios"))
                 if auto and codigo_ok else None)
@@ -2825,7 +2758,7 @@ def main():
         elif not st.session_state.get("_resumen_visto"):
             st.session_state["_resumen_visto"] = True
             ventana_resumen(libro, estado, verif, comparacion, consolidado, auto if codigo_ok else None)
-    panel_registro(libro, auto, estado, codigo_ok)   # guarda el resultado para la pestaña de supervisión
+    panel_registro(libro, auto, estado, codigo_ok, aviso)   # guarda el resultado para la pestaña de supervisión
     nombre = elegir_hoja(libro, estado)
     hoja = libro["hojas"][nombre]
     if verif:                               # Indicadores · Autoevaluación · Consolidado de la hoja seleccionada
