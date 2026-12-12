@@ -2789,10 +2789,10 @@ def mostrar_supervision():
 # PARTE C · EJECUCIÓN
 # =====================================================================
 def main():
-    st.set_page_config(page_title="Ejercitación modelada y autónoma: Autoevaluación", page_icon="📊",
+    st.set_page_config(page_title="Instrumento de verificación del proceso de autoevaluación de los Centros Escolares", page_icon="📊",
                        layout="wide", initial_sidebar_state="auto")   # en celular la barra lateral empieza cerrada
     aplicar_estilos()
-    st.markdown("<div class='cabecera'>Ejercitación modelada y autónoma: Autoevaluación"
+    st.markdown("<div class='cabecera'>Instrumento de verificación del proceso de autoevaluación de los Centros Escolares"
                 "<span>Diagnóstico de directores · Visualizador de datos</span></div>", unsafe_allow_html=True)
     if not pedir_inicio_sesion():           # paso 1: cuenta de Google
         return
