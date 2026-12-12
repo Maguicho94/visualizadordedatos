@@ -3489,9 +3489,75 @@ def mostrar_analisis_exhaustivo():
             y=alt.Y("count():Q", title="Centros Escolares"), tooltip=[alt.Tooltip("count():Q", title="CE")]
         ).properties(height=200, title="Distribución del índice de efectividad"), use_container_width=True)
 
+    # 2) Índice de efectividad por CE ------------------------------------------------------------------
+    st.markdown("<div class='interes-titulo'>2. Índice de efectividad por Centro Escolar</div>", unsafe_allow_html=True)
+    vista = ce.sort_values(["Índice de efectividad", "Código CE"], ascending=[False, True], na_position="last")
+    gi = vista.dropna(subset=["Índice de efectividad"])
+    if len(gi):
+        niveles = {k: v for k, v in NIVELES_LLENADO.items() if k != "Sin archivo"}
+        st.markdown("**Índice de efectividad de cada Centro Escolar** (de mayor a menor)")
+        barras_ce = alt.Chart(gi).mark_bar().encode(
+            x=alt.X("Código CE:N", sort=gi["Código CE"].tolist(), title="Centro Escolar (código)",
+                    axis=alt.Axis(labelAngle=-90, labelFontSize=8)),
+            y=alt.Y("Índice de efectividad:Q", scale=alt.Scale(domain=[0, 100]), title="Índice de efectividad"),
+            color=alt.Color("Nivel de llenado:N", title=None, legend=alt.Legend(orient="bottom"),
+                            scale=alt.Scale(domain=list(niveles), range=list(niveles.values()))),
+            tooltip=["Código CE:N", "Centro escolar:N", "Pareja:N", "Líderes de calidad:N",
+                     alt.Tooltip("Índice de efectividad:Q", format=".1f"), "Nivel de llenado:N"])
+        promedio = alt.Chart(pd.DataFrame({"Promedio": [gi["Índice de efectividad"].mean()]})).mark_rule(
+            color="#1F4E79", strokeDash=[5, 3], size=2).encode(
+            y="Promedio:Q", tooltip=[alt.Tooltip("Promedio:Q", format=".1f")])
+        st.altair_chart((barras_ce + promedio).properties(
+            height=320, autosize=alt.AutoSizeParams(type="fit-x", contains="padding")), use_container_width=True)
+        sin_arch = len(ce) - len(gi)
+        st.caption("Cada barra es un CE con archivo analizado; la línea punteada es el promedio "
+                   f"({gi['Índice de efectividad'].mean():.1f}). Pase el cursor sobre una barra para ver el nombre del CE y "
+                   "su pareja de líderes." + (f" {sin_arch} CE sin archivo no aparecen en el gráfico." if sin_arch else ""))
+    barra = st.column_config.ProgressColumn
+    st.dataframe(vista, hide_index=True, use_container_width=True, column_config={
+        "Índice de efectividad": barra("Índice de efectividad", min_value=0, max_value=100, format="%.1f"),
+        **{v: barra(v, min_value=0, max_value=100, format="%.0f") for v in COMPONENTES.values()}})
+
+    # 3) Líderes de calidad ----------------------------------------------------------------------------
+    st.markdown("<div class='interes-titulo'>3. Desempeño de los líderes de calidad (capacitadores)</div>",
+                unsafe_allow_html=True)
+    lideres, detalle_lider = resumen_lideres(ce)
+    if lideres.empty:
+        st.caption("Sin programación de visitas no se puede vincular a los líderes con los CE.")
+    else:
+        st.caption("Cada líder suma los CE que apoyó (si la visita fue en pareja, el CE cuenta para los dos). Barra = "
+                   "índice promedio de sus CE con archivo; punto = cada CE; entre paréntesis, cuántos de sus CE asignados "
+                   "tienen archivo.")
+        rotulo = {r["Líder de calidad"]: f"{r['Líder de calidad']} ({int(r['CE con archivo'])} de "
+                                         f"{int(r['CE asignados'])})" for _, r in lideres.iterrows()}
+        lid = lideres.assign(Líder=lideres["Líder de calidad"].map(rotulo))
+        orden_l = lid.sort_values("Índice promedio (CE con archivo)", ascending=False, na_position="last")["Líder"].tolist()
+        barras = alt.Chart(lid).mark_bar(color="#9DC3E6").encode(
+            y=alt.Y("Líder:N", sort=orden_l, title=None, axis=alt.Axis(labelLimit=320)),
+            x=alt.X("Índice promedio (CE con archivo):Q", title="Índice de efectividad", scale=alt.Scale(domain=[0, 100])),
+            tooltip=["Líder de calidad", "Pareja", "CE asignados", "CE con archivo",
+                     "Índice promedio (CE con archivo)", "Índice promedio (asignados; sin archivo = 0)"])
+        puntos = alt.Chart(detalle_lider.dropna(subset=["Índice"]).assign(
+            Líder=lambda t: t["Líder de calidad"].map(rotulo))).mark_circle(size=40, color="#1F4E79").encode(
+            y=alt.Y("Líder:N", sort=orden_l), x="Índice:Q",
+            tooltip=["Líder de calidad:N", "Código CE:N", alt.Tooltip("Índice:Q", format=".1f")])
+        st.altair_chart((barras + puntos).properties(
+            height=22 * len(orden_l), autosize=alt.AutoSizeParams(type="fit-x", contains="padding")),
+            use_container_width=True)
+        st.dataframe(lideres, hide_index=True, use_container_width=True, column_config={
+            "Índice promedio (CE con archivo)": barra("Índice promedio (CE con archivo)", min_value=0, max_value=100,
+                                                      format="%.1f"),
+            "% de CE con archivo": barra("% de CE con archivo", min_value=0, max_value=100, format="%.0f")})
+        parejas = (ce[ce["Pareja"].fillna("") != ""].groupby("Pareja")
+                   .agg(**{"Líderes de calidad": ("Líderes de calidad", lambda s: " · ".join(sorted(set(s)))),
+                           "CE asignados": ("Código CE", "count"), "CE con archivo": ("Índice de efectividad", "count"),
+                           "Índice promedio (CE con archivo)": ("Índice de efectividad", "mean")})
+                   .round(1).reset_index().sort_values("Índice promedio (CE con archivo)", ascending=False))
+        with st.expander("Resumen por pareja"):
+            st.dataframe(parejas, hide_index=True, use_container_width=True)
     if len(con):
-        # 2) A-B Datos ---------------------------------------------------------------------------------
-        st.markdown("<div class='interes-titulo'>2. A-B Datos</div>", unsafe_allow_html=True)
+        # 4) A-B Datos ---------------------------------------------------------------------------------
+        st.markdown("<div class='interes-titulo'>4. A-B Datos</div>", unsafe_allow_html=True)
         g1, g2 = st.columns(2)
         pa = (a_l.groupby("Campo")["Lleno"].mean() * 100).reindex(CAMPOS_A).reset_index(name="% de CE con el campo lleno")
         g1.markdown("**A. Datos generales del Centro Escolar** · % de CE con cada campo lleno")
@@ -3519,8 +3585,8 @@ def mostrar_analisis_exhaustivo():
         else:
             g2.caption("Ningún CE anotó integrantes en el cuadro B.")
 
-        # 3) Datos de métricas -----------------------------------------------------------------------------
-        st.markdown("<div class='interes-titulo'>3. Datos de métricas</div>", unsafe_allow_html=True)
+        # 5) Datos de métricas -----------------------------------------------------------------------------
+        st.markdown("<div class='interes-titulo'>5. Datos de métricas</div>", unsafe_allow_html=True)
         g1, g2 = st.columns(2)
         if len(m_l):
             g1.markdown("**Estado del dato elegido por subcategoría**")
@@ -3542,8 +3608,8 @@ def mostrar_analisis_exhaustivo():
             st.caption("La consistencia de los datos de métricas aparece cuando hay revisiones iniciales registradas "
                        "(pestaña «Registro de revisiones»).")
 
-        # 4) C Matriz ------------------------------------------------------------------------------------
-        st.markdown("<div class='interes-titulo'>4. C Matriz de valoración por subcategoría</div>", unsafe_allow_html=True)
+        # 6) C Matriz ------------------------------------------------------------------------------------
+        st.markdown("<div class='interes-titulo'>6. C Matriz de valoración por subcategoría</div>", unsafe_allow_html=True)
         if len(c_l):
             g1, g2 = st.columns(2)
             g1.markdown("**Nivel del CE (automático) por subcategoría**")
@@ -3567,8 +3633,8 @@ def mostrar_analisis_exhaustivo():
         else:
             st.caption("No hay datos de la hoja C Matriz.")
 
-        # 5) F Análisis ----------------------------------------------------------------------------------
-        st.markdown("<div class='interes-titulo'>5. F. Análisis de resultados</div>", unsafe_allow_html=True)
+        # 7) F Análisis ----------------------------------------------------------------------------------
+        st.markdown("<div class='interes-titulo'>7. F. Análisis de resultados</div>", unsafe_allow_html=True)
         st.markdown("**F.1 Brechas priorizadas** (subcategorías en nivel 1 y luego 2)")
         if len(f_l):
             g1, g2 = st.columns(2)
@@ -3625,51 +3691,6 @@ def mostrar_analisis_exhaustivo():
         with st.expander("Estadística por subcategoría (tabla)"):
             st.dataframe(sub, hide_index=True, use_container_width=True)
 
-    # 6) Índice de efectividad por CE ------------------------------------------------------------------
-    st.markdown("<div class='interes-titulo'>6. Índice de efectividad por Centro Escolar</div>", unsafe_allow_html=True)
-    vista = ce.sort_values(["Índice de efectividad", "Código CE"], ascending=[False, True], na_position="last")
-    barra = st.column_config.ProgressColumn
-    st.dataframe(vista, hide_index=True, use_container_width=True, column_config={
-        "Índice de efectividad": barra("Índice de efectividad", min_value=0, max_value=100, format="%.1f"),
-        **{v: barra(v, min_value=0, max_value=100, format="%.0f") for v in COMPONENTES.values()}})
-
-    # 7) Líderes de calidad ----------------------------------------------------------------------------
-    st.markdown("<div class='interes-titulo'>7. Desempeño de los líderes de calidad (capacitadores)</div>",
-                unsafe_allow_html=True)
-    lideres, detalle_lider = resumen_lideres(ce)
-    if lideres.empty:
-        st.caption("Sin programación de visitas no se puede vincular a los líderes con los CE.")
-    else:
-        st.caption("Cada líder suma los CE que apoyó (si la visita fue en pareja, el CE cuenta para los dos). Barra = "
-                   "índice promedio de sus CE con archivo; punto = cada CE; entre paréntesis, cuántos de sus CE asignados "
-                   "tienen archivo.")
-        rotulo = {r["Líder de calidad"]: f"{r['Líder de calidad']} ({int(r['CE con archivo'])} de "
-                                         f"{int(r['CE asignados'])})" for _, r in lideres.iterrows()}
-        lid = lideres.assign(Líder=lideres["Líder de calidad"].map(rotulo))
-        orden_l = lid.sort_values("Índice promedio (CE con archivo)", ascending=False, na_position="last")["Líder"].tolist()
-        barras = alt.Chart(lid).mark_bar(color="#9DC3E6").encode(
-            y=alt.Y("Líder:N", sort=orden_l, title=None, axis=alt.Axis(labelLimit=320)),
-            x=alt.X("Índice promedio (CE con archivo):Q", title="Índice de efectividad", scale=alt.Scale(domain=[0, 100])),
-            tooltip=["Líder de calidad", "Pareja", "CE asignados", "CE con archivo",
-                     "Índice promedio (CE con archivo)", "Índice promedio (asignados; sin archivo = 0)"])
-        puntos = alt.Chart(detalle_lider.dropna(subset=["Índice"]).assign(
-            Líder=lambda t: t["Líder de calidad"].map(rotulo))).mark_circle(size=40, color="#1F4E79").encode(
-            y=alt.Y("Líder:N", sort=orden_l), x="Índice:Q",
-            tooltip=["Líder de calidad:N", "Código CE:N", alt.Tooltip("Índice:Q", format=".1f")])
-        st.altair_chart((barras + puntos).properties(
-            height=22 * len(orden_l), autosize=alt.AutoSizeParams(type="fit-x", contains="padding")),
-            use_container_width=True)
-        st.dataframe(lideres, hide_index=True, use_container_width=True, column_config={
-            "Índice promedio (CE con archivo)": barra("Índice promedio (CE con archivo)", min_value=0, max_value=100,
-                                                      format="%.1f"),
-            "% de CE con archivo": barra("% de CE con archivo", min_value=0, max_value=100, format="%.0f")})
-        parejas = (ce[ce["Pareja"].fillna("") != ""].groupby("Pareja")
-                   .agg(**{"Líderes de calidad": ("Líderes de calidad", lambda s: " · ".join(sorted(set(s)))),
-                           "CE asignados": ("Código CE", "count"), "CE con archivo": ("Índice de efectividad", "count"),
-                           "Índice promedio (CE con archivo)": ("Índice de efectividad", "mean")})
-                   .round(1).reset_index().sort_values("Índice promedio (CE con archivo)", ascending=False))
-        with st.expander("Resumen por pareja"):
-            st.dataframe(parejas, hide_index=True, use_container_width=True)
     hojas = {"Índice por CE": vista, "Líderes de calidad": lideres,
              "Por subcategoría": resumen_subcategorias(m_l, c_l, f_l, f2_l, por_ind_cons) if len(con) else None,
              "A Datos generales": a_l, "B Equipo": b_l, "Datos de métricas": m_l, "C Matriz": c_l,
