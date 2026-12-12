@@ -2961,7 +2961,6 @@ COLORES_NIVEL_C = {"1": "#B42318", "2": "#F4B183", "3": "#A9D08E", "4": "#375623
 COLORES_ESTADO_M = {"Con dato": "#2E75B6", "Sin registro": "#F4B183", "No disponible": "#BFBFBF",
                     "Sin elegir": "#B42318"}
 COLORES_PRIORIDAD = {"Sí": "#1F4E79", "No": "#9DC3E6", "Vacía": "#F1A9A0"}
-DIAS_VISITA = ["Lunes 14 dic", "Martes 15 dic", "Miércoles 16 dic", "Jueves 17 dic"]
 ARCHIVO_PROGRAMACION = os.path.join(CARPETA, "programacion_visitas.cifrado")   # cifrar_programacion.py
 
 def guardar_perfil(auto, nombre_archivo, tipo):
@@ -3024,11 +3023,9 @@ def programacion_de_html(texto):
         raise ValueError("no se encontraron los datos de las visitas en el archivo HTML.")
     datos = json.loads(m.group(1))
     salida = []
-    for v in datos.get("v", []):
-        d = v.get("d")
+    for v in datos.get("v", []):                  # el día de visita no se usa en el análisis
         salida.append({"codigo": str(v.get("c", "")).strip(), "centro": v.get("n", ""), "pareja": v.get("p", ""),
                        "lideres": [x.strip() for x in str(v.get("who", "")).split("/") if x.strip()],
-                       "dia": DIAS_VISITA[d] if isinstance(d, int) and 0 <= d < len(DIAS_VISITA) else "",
                        "departamento": v.get("dep", ""), "distrito": v.get("dis", "")})
     return salida
 
@@ -3136,7 +3133,7 @@ def tablas_analisis(perfiles, programacion, consistencia):
     for cod in sorted(set(prog) | set(perfiles), key=lambda c: (len(c), c)):
         x, pf = prog.get(cod, {}), perfiles.get(cod)
         fila = {"Código CE": cod, "Centro escolar": x.get("centro") or (pf or {}).get("nombre", ""),
-                "Día de visita": x.get("dia", ""), "Pareja": x.get("pareja", ""),
+                "Pareja": x.get("pareja", ""),
                 "Líderes de calidad": " / ".join(x.get("lideres", [])),
                 "Departamento": x.get("departamento", ""), "Distrito": x.get("distrito", ""),
                 "Origen del archivo": pf["origen"] if pf else "Sin archivo",
@@ -3189,14 +3186,14 @@ def tablas_analisis(perfiles, programacion, consistencia):
         fila["Nivel de llenado"] = nivel_llenado(fila["Índice de efectividad"])
         fila["Datos de métricas consistentes (revisión inicial, %)"] = consistencia.get(cod)
         filas.append(fila)
-    columnas = (["Código CE", "Centro escolar", "Día de visita", "Pareja", "Líderes de calidad", "Departamento",
+    columnas = (["Código CE", "Centro escolar", "Pareja", "Líderes de calidad", "Departamento",
                  "Distrito", "Origen del archivo", "Fecha", "Registrado por", "Archivo"] + list(COMPONENTES.values())
                 + ["Índice de efectividad", "Nivel de llenado", "Datos de métricas consistentes (revisión inicial, %)",
                    "Integrantes del equipo", "Evidencias escritas (C)", "Palabras promedio por evidencia escrita",
                    "Brechas en F.1", "Causas escritas (F.1)", "Acciones escritas (F.1)", "Buenas prácticas en F.2",
                    "Prácticas escritas (F.2)", "«Cómo se sostiene» escrito (F.2)"])
     ce = pd.DataFrame(filas).reindex(columns=columnas)
-    for col in columnas[11:]:                    # columnas numéricas (vacías = NaN), aunque ningún CE tenga archivo
+    for col in columnas[10:]:                    # columnas numéricas (vacías = NaN), aunque ningún CE tenga archivo
         if col != "Nivel de llenado":
             ce[col] = pd.to_numeric(ce[col], errors="coerce")
     largas = [pd.DataFrame(x) for x in (a_l, b_l, m_l, c_l, f_l, f2_l)]
@@ -3386,8 +3383,9 @@ def mostrar_analisis_exhaustivo():
     alt.data_transformers.disable_max_rows()
     st.markdown(f"<div class='paso'><b>{TITULO_ANALISIS}</b>Revisión del nivel de llenado de los archivos de "
                 "autoevaluación (hojas A-B Datos, Datos de métricas, C Matriz y F Análisis) de los Centros Escolares "
-                "de la muestra, el índice de efectividad de cada CE y el desempeño de los líderes de calidad que "
-                "apoyaron el llenado.</div>", unsafe_allow_html=True)
+                "de la muestra, el índice de efectividad de cada CE y el desempeño de las parejas de líderes de calidad "
+                "que apoyaron el llenado. El proceso se realizó el miércoles 16 y el jueves 17 de diciembre (semana de "
+                "formación).</div>", unsafe_allow_html=True)
 
     # Fuentes ------------------------------------------------------------------------------------------
     perfiles, aviso_registro = {}, ""
@@ -3437,12 +3435,14 @@ def mostrar_analisis_exhaustivo():
 
     # Filtros --------------------------------------------------------------------------------------------
     f1, f2 = st.columns(2)
-    dias = f1.multiselect("Día de visita", [d for d in DIAS_VISITA if d in set(ce["Día de visita"])],
-                          placeholder="Todos los días", key="analisis_dias")
+    parejas_todas = sorted(p for p in ce["Pareja"].dropna().unique() if p)
+    nombres_pareja = ce.dropna(subset=["Pareja"]).groupby("Pareja")["Líderes de calidad"].first().to_dict()
+    pareja = f1.multiselect("Pareja de líderes", parejas_todas, placeholder="Todas las parejas", key="analisis_parejas",
+                            format_func=lambda p: f"{p} — {nombres_pareja.get(p, '')}")
     lideres_todos = sorted({l.strip() for v in ce["Líderes de calidad"].dropna() for l in str(v).split("/") if l.strip()})
     lider = f2.multiselect("Líder de calidad", lideres_todos, placeholder="Todos los líderes", key="analisis_lideres")
-    if dias:
-        ce = ce[ce["Día de visita"].isin(dias)]
+    if pareja:
+        ce = ce[ce["Pareja"].isin(pareja)]
     if lider:
         ce = ce[ce["Líderes de calidad"].fillna("").apply(lambda v: any(l in v for l in lider))]
     codigos = set(ce["Código CE"])
