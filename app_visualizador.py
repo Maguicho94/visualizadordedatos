@@ -10,13 +10,14 @@
 # =====================================================================
 # PARTE 0 · CONFIGURACIÓN
 # =====================================================================
-import os, re, io, html, hmac, hashlib, unicodedata, datetime as dt
+import os, re, io, html, hmac, hashlib, threading, time, unicodedata, datetime as dt
 import openpyxl
 import pandas as pd
 import requests
 import streamlit as st
 from openpyxl.utils import get_column_letter, range_boundaries
 from PIL import Image, ImageDraw, ImageFont     # Pillow (viene con Streamlit): informe PNG / PDF
+from cryptography.fernet import Fernet, InvalidToken   # descifrar el consolidado (ver A.6b)
 
 CARPETA = os.path.dirname(os.path.abspath(__file__))
 ARCHIVO_EJEMPLO = os.path.join(CARPETA, "12345-CENTRO ESCOLAR CIPOTES- INDICADORES.xlsx")
@@ -25,6 +26,11 @@ HOJA_DESCRIPCION = "Descripción Completa"       # hoja de indicadores (si no ex
 ETIQUETAS_IGNORAR = {"mes2", "subject", "valores"}  # restos de tablas dinámicas que no aportan
 FILAS_BUSQUEDA_ENCABEZADO = 10                  # filas iniciales donde se busca el encabezado
 ALTO_TEXTO_METRICA = 150                        # alto (px) de "Métrica disponible" y "Cálculo"
+
+# Seguridad: los Excel leídos (indicadores, autoevaluación, horarios) quedan en la memoria del servidor
+# como máximo TTL_CACHE segundos y nunca más de MAX_CACHE archivos de cada tipo; luego se descartan.
+TTL_CACHE = 1800                                # 30 minutos
+MAX_CACHE = 5
 
 # Datos de interés para autoevaluación, por hoja (nombre exacto de la hoja en Excel).
 #   "titulos": rango con los títulos de cada dato ("C2:H2") o celdas sueltas separadas por coma ("F4,I4").
@@ -373,7 +379,7 @@ def leer_datos_interes(hoja):
     return datos
 
 # A.6 Carga completa del libro (desde bytes) ------------------------------
-@st.cache_data(show_spinner="Leyendo el Excel…")
+@st.cache_data(show_spinner="Leyendo el Excel…", ttl=TTL_CACHE, max_entries=MAX_CACHE)
 def cargar_libro(contenido, nombre_archivo):
     wb_val = openpyxl.load_workbook(io.BytesIO(contenido), data_only=True)
     wb_form = openpyxl.load_workbook(io.BytesIO(contenido), data_only=False)
@@ -391,10 +397,43 @@ def cargar_libro(contenido, nombre_archivo):
 # la fila del CE (por su código) en ambos archivos y cada celda de interés se busca en el consolidado
 # con el mismo desplazamiento respecto de esa fila. El consolidado NO se guarda en el código:
 # se toma de Secrets (consolidado_drive o consolidado_ruta) o se sube en la barra lateral.
+# Puede estar CIFRADO (archivo «.cifrado» hecho con cifrar_consolidado.py): se descifra en memoria con la
+# clave consolidado_clave de Secrets. Así, si el link de Drive se filtra, el archivo no se puede leer.
+def es_cifrado(contenido):
+    """Los archivos cifrados (Fernet) empiezan con «gAAAAA»; un .xlsx empieza con «PK»."""
+    return contenido[:6] == b"gAAAAA"
+
+def clave_consolidado():
+    """consolidado_clave de Secrets (también si quedó por error dentro de [auth]), o ""."""
+    try:
+        valor = st.secrets.get("consolidado_clave", "")
+        if not valor and "auth" in st.secrets:
+            valor = st.secrets["auth"].get("consolidado_clave", "")
+        return re.sub(r"[\s\"']", "", str(valor))
+    except Exception:
+        return ""
+
+def descifrar(contenido):
+    """Bytes del .xlsx: si el archivo está cifrado lo descifra con consolidado_clave; si no, lo deja igual."""
+    if not es_cifrado(contenido):
+        return contenido
+    clave = clave_consolidado()
+    if not clave:
+        raise ValueError("el archivo está cifrado, pero falta la línea consolidado_clave en los Secrets.")
+    try:
+        return Fernet(clave.encode("ascii")).decrypt(contenido)
+    except InvalidToken:
+        raise ValueError("la clave consolidado_clave no corresponde a este archivo cifrado (o el archivo "
+                         "está dañado). Revise que la clave de Secrets sea la misma que se usó al cifrarlo.")
+    except (ValueError, UnicodeEncodeError):
+        raise ValueError("consolidado_clave no tiene el formato correcto: debe ser la clave de 44 caracteres "
+                         "que muestra cifrar_consolidado.py.")
+
 @st.cache_data(show_spinner="Leyendo el consolidado…", ttl=3600, max_entries=2)
 def leer_consolidado(contenido):
-    """{hoja: [filas]} solo de las hojas con datos de interés (los anexos grandes no se leen)."""
-    wb = openpyxl.load_workbook(io.BytesIO(contenido), data_only=True, read_only=True)
+    """{hoja: [filas]} solo de las hojas con datos de interés (los anexos grandes no se leen).
+    Acepta el .xlsx o el archivo cifrado; el contenido descifrado solo existe en memoria."""
+    wb = openpyxl.load_workbook(io.BytesIO(descifrar(contenido)), data_only=True, read_only=True)
     hojas = {n: [list(f) for f in wb[n].iter_rows(values_only=True)] for n in DATOS_INTERES if n in wb.sheetnames}
     wb.close()
     return hojas
@@ -486,7 +525,7 @@ def valor_junto_a(ws, etiqueta, por_defecto):
                 return ws.cell(celda.row, celda.column + 1).value
     return ws[por_defecto].value
 
-@st.cache_data(show_spinner="Leyendo la autoevaluación…")
+@st.cache_data(show_spinner="Leyendo la autoevaluación…", ttl=TTL_CACHE, max_entries=MAX_CACHE)
 def leer_autoevaluacion(contenido):
     """{"nombre", "codigo", "indicadores": {"C1.1": {"titulo", "estado", "resultado", "datos": [(etiqueta, valor)]}}}"""
     wb = openpyxl.load_workbook(io.BytesIO(contenido), data_only=True)
@@ -627,7 +666,7 @@ def descargar_de_drive(link):
                 f"https://docs.google.com/spreadsheets/d/{archivo_id}/export?format=xlsx"]
     for url in urls:
         r = requests.get(url, timeout=60)
-        if r.ok and r.content[:2] == b"PK":            # un .xlsx es un ZIP: empieza con "PK"
+        if r.ok and (r.content[:2] == b"PK" or es_cifrado(r.content)):   # .xlsx (ZIP, «PK») o consolidado cifrado
             return r.content
     raise ValueError("No se pudo descargar el archivo. Verifique que esté compartido como "
                      "'Cualquier persona con el enlace' y que sea un Excel (.xlsx) o una Hoja de cálculo de Google.")
@@ -792,9 +831,9 @@ def login_configurado():
         return False
 
 def cerrar_sesion():
-    """Cierra la sesión de Google y olvida la contraseña y el archivo de esta sesión."""
-    for clave in ("acceso_ok", "intentos_contrasena") + CLAVES_ARCHIVOS:
-        st.session_state.pop(clave, None)
+    """Cierra la sesión de Google y olvida la contraseña, los archivos y los horarios de esta sesión."""
+    st.session_state.pop("acceso_ok", None)
+    olvidar_archivos()
     st.logout()
 
 def pedir_inicio_sesion():
@@ -815,7 +854,49 @@ def pedir_inicio_sesion():
 
 # Contraseña de acceso: el código NO contiene la contraseña ni su huella. La huella SHA-256 se guarda
 # solo en los Secrets de la app (línea  contrasena_sha256 = "..."  ANTES de la sección [auth]).
-INTENTOS_MAXIMOS = 5
+INTENTOS_MAXIMOS = 5                            # intentos fallidos por cuenta de Google…
+MINUTOS_BLOQUEO = 15                            # …antes de bloquearla durante estos minutos
+
+@st.cache_resource(show_spinner=False)
+def registro_intentos():
+    """Intentos fallidos por cuenta, compartidos por TODAS las sesiones del servidor: abrir otra pestaña
+    o volver a iniciar sesión no los reinicia. Se guarda la huella del correo, no el correo.
+    {huella: {"fallos": n, "hasta": hora de fin del bloqueo (time.time()) o 0}}"""
+    return {"candado": threading.Lock(), "cuentas": {}}
+
+def clave_cuenta():
+    """Huella del correo de Google; sin correo, un identificador propio de esta sesión."""
+    correo = str(st.user.get("email", "") or "").strip().lower()
+    if not correo:
+        correo = st.session_state.setdefault("_id_sesion", os.urandom(16).hex())
+    return hashlib.sha256(correo.encode("utf-8")).hexdigest()
+
+def minutos_bloqueo(cuenta):
+    """Minutos que faltan para desbloquear la cuenta (0 = no está bloqueada)."""
+    reg = registro_intentos()
+    with reg["candado"]:
+        dato = reg["cuentas"].get(cuenta)
+        if not dato or dato["hasta"] <= time.time():
+            if dato and dato["hasta"]:                   # bloqueo vencido: se empieza de nuevo
+                reg["cuentas"].pop(cuenta, None)
+            return 0
+        return max(1, round((dato["hasta"] - time.time()) / 60))
+
+def registrar_fallo(cuenta):
+    """Suma un fallo; al llegar a INTENTOS_MAXIMOS bloquea la cuenta. Devuelve los intentos restantes."""
+    reg = registro_intentos()
+    with reg["candado"]:
+        dato = reg["cuentas"].setdefault(cuenta, {"fallos": 0, "hasta": 0})
+        dato["fallos"] += 1
+        if dato["fallos"] >= INTENTOS_MAXIMOS:
+            dato["hasta"] = time.time() + MINUTOS_BLOQUEO * 60
+            return 0
+        return INTENTOS_MAXIMOS - dato["fallos"]
+
+def limpiar_fallos(cuenta):
+    reg = registro_intentos()
+    with reg["candado"]:
+        reg["cuentas"].pop(cuenta, None)
 
 def huella_contrasena():
     """Huella SHA-256 guardada en Secrets (sin espacios ni comillas sobrantes), o "" si no está."""
@@ -843,9 +924,11 @@ def pedir_contrasena():
         return False
     st.markdown("<div class='paso'><b>Paso 2 · Contraseña de acceso</b>"
                 "Ingrese la contraseña para acceder al visualizador.</div>", unsafe_allow_html=True)
-    intentos = st.session_state.get("intentos_contrasena", 0)
-    if intentos >= INTENTOS_MAXIMOS:
-        st.error("Se superó el número de intentos. Cierre sesión y vuelva a intentarlo más tarde.")
+    cuenta = clave_cuenta()
+    espera = minutos_bloqueo(cuenta)
+    if espera:
+        st.error(f"Se superó el número de intentos para esta cuenta. Vuelva a intentarlo en {espera} "
+                 f"minuto{'s' if espera != 1 else ''}.")
         return False
     with st.form("form_contrasena", clear_on_submit=True):
         clave = st.text_input("Contraseña", type="password")
@@ -854,14 +937,24 @@ def pedir_contrasena():
         huella = hashlib.sha256(clave.strip().encode("utf-8")).hexdigest()   # sin espacios al inicio/final
         if hmac.compare_digest(huella, huella_guardada):
             st.session_state["acceso_ok"] = True
-            st.session_state.pop("intentos_contrasena", None)
+            limpiar_fallos(cuenta)
             st.rerun()
-        st.session_state["intentos_contrasena"] = intentos + 1
-        restantes = INTENTOS_MAXIMOS - intentos - 1
-        st.error("Contraseña incorrecta." + (f" Le quedan {restantes} intento(s)." if restantes else ""))
+        restantes = registrar_fallo(cuenta)
+        if restantes:
+            st.error(f"Contraseña incorrecta. Le quedan {restantes} intento(s).")
+        else:
+            st.error(f"Contraseña incorrecta. Se superó el número de intentos: la cuenta queda bloqueada "
+                     f"{MINUTOS_BLOQUEO} minutos.")
     return False
 
 CLAVES_ARCHIVOS = ("libro", "auto", "auto_nombre", "_resultado_horarios", "_resumen_visto")
+CLAVES_HORARIOS = ("_link_horario_director", "_link_horario_tge")   # ver fuente_horario (hoja C4.2)
+
+def claves_horario(clave):
+    """Todo lo que fuente_horario guarda en la sesión para un archivo de horarios (link, archivo subido,
+    origen elegido y los propios controles)."""
+    return (clave, f"{clave}_origen", f"{clave}_archivo", f"{clave}_en_uploader",
+            f"w{clave}_origen", f"w{clave}_link", f"w{clave}_subir")
 
 def origen_archivo(clave, con_ejemplo=False):
     """Radio «Subir archivo / Link de Google Drive» con su campo. Devuelve una función que, al llamarla,
@@ -903,7 +996,11 @@ def elegir_archivo():
     return elegir_archivo()                 # muestra los archivos cargados en la barra lateral
 
 def olvidar_archivos():
-    for clave in CLAVES_ARCHIVOS:
+    """«Cambiar archivos» y «Cerrar sesión»: borra de la sesión los archivos del CE y los horarios."""
+    claves = list(CLAVES_ARCHIVOS)
+    for clave in CLAVES_HORARIOS:
+        claves += claves_horario(clave)
+    for clave in claves:
         st.session_state.pop(clave, None)
 
 def pedir_archivos():
@@ -1046,19 +1143,28 @@ def obtener_consolidado():
         ruta = os.path.join(CARPETA, ruta)
     try:
         if link:
-            consolidado = leer_consolidado(descargar_de_drive(link))
-            st.sidebar.caption("✔ Cargado desde Google Drive (configurado en Secrets).")
+            contenido = descargar_de_drive(link)
+            consolidado = leer_consolidado(contenido)
+            if es_cifrado(contenido):
+                st.sidebar.caption("✔ Cargado desde Google Drive (cifrado; configurado en Secrets).")
+            else:
+                st.sidebar.warning("El consolidado de Google Drive NO está cifrado: cualquier persona con el "
+                                   "link puede abrirlo. Súbalo cifrado con cifrar_consolidado.py.")
             return consolidado
         if ruta and os.path.exists(ruta):
             with open(ruta, "rb") as f:
-                consolidado = leer_consolidado(f.read())
-            st.sidebar.caption("✔ Cargado desde archivo local (configurado en Secrets).")
+                contenido = f.read()
+            consolidado = leer_consolidado(contenido)
+            st.sidebar.caption(f"✔ Cargado desde archivo local{' cifrado' if es_cifrado(contenido) else ''} "
+                               "(configurado en Secrets).")
             return consolidado
     except Exception as e:
         st.sidebar.error(f"No se pudo leer el consolidado: {e}")
         return None
-    subido = st.sidebar.file_uploader("Subir consolidado (.xlsx)", type=["xlsx"], key="consolidado_subido",
-                                      help="Excel con todos los CE (p. ej. «Consolidado Autoevaluación CE»).")
+    subido = st.sidebar.file_uploader("Subir consolidado (.xlsx o .cifrado)", type=["xlsx", "cifrado"],
+                                      key="consolidado_subido",
+                                      help="Excel con todos los CE (p. ej. «Consolidado Autoevaluación CE») "
+                                           "o su versión cifrada (requiere consolidado_clave en Secrets).")
     if not subido:
         st.sidebar.caption("Suba el consolidado para verificar los datos de interés.")
         return None
@@ -1796,7 +1902,7 @@ def asignatura_clave(v):
 def normalizar_hora(v):
     return re.sub(r"[\s.]", "", formatear(v).lower())
 
-@st.cache_data(show_spinner="Leyendo horarios…")
+@st.cache_data(show_spinner="Leyendo horarios…", ttl=TTL_CACHE, max_entries=MAX_CACHE)
 def leer_horarios(contenido):
     """{nombre de hoja: {"titulo", "filas": [{"hora", "dias": {DIA: texto}}]}} de un Excel de horarios."""
     wb = openpyxl.load_workbook(io.BytesIO(contenido), data_only=True)
