@@ -2547,6 +2547,7 @@ ESTADOS_AVANCE = {"Inicial y corregida": "#1F4E79", "Solo inicial (falta corregi
                   "Solo corregida (falta inicial)": "#FFC000", "Sin registrar": "#D9D9D9"}
 # Resultados que siguen pendientes de solución (para el mapa de calor).
 PENDIENTES = {"Persiste": "#B42318", "Nueva inconsistencia": "#ED7D31", "Sin revisión corregida": "#F1A9A0"}
+ALTO_FILA_MAPA = 22                                   # px por CE en el mapa (las etiquetas y la leyenda van aparte)
 COLORES_MAPA = {"Correcto en ambas": "#A9D08E", "Resuelta": "#548235", "Correcto (sin revisión corregida)": "#E2EFDA",
                 **PENDIENTES, "Sin revisión inicial": "#BFBFBF"}
 
@@ -2758,7 +2759,12 @@ def mostrar_supervision():
                      alt.Tooltip("resultado:N", title="Resultado"), alt.Tooltip("pend:Q", title="Pendientes del CE"),
                      alt.Tooltip("reg_ini:N", title="Registró la inicial"),
                      alt.Tooltip("reg_cor:N", title="Registró la corregida")]
-        ).properties(height=max(120, 17 * len(orden_ce))), use_container_width=True)
+        ).properties(height=ALTO_FILA_MAPA * len(orden_ce),
+                     # «fit-x»: solo el ancho se ajusta a la página. Con el «fit» que Streamlit usa por defecto, la
+                     # altura también debía contener las etiquetas de arriba y la leyenda, y con pocos CE las filas
+                     # quedaban aplastadas y los nombres se sobreponían.
+                     autosize=alt.AutoSizeParams(type="fit-x", contains="padding")),
+            use_container_width=True)
         st.caption("Ordenado de más a menos pendientes. Las columnas con mucho rojo señalan indicadores que a los CE les "
                    "cuesta reportar bien.")
     with st.expander("Matriz en tabla (símbolos)"):
