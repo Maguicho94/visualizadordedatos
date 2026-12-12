@@ -742,6 +742,10 @@ def aplicar_estilos():
       .tabla-verif tbody td.v-ok {{ background:#E2EFDA !important; color:#375623; font-weight:600; }}
       .tabla-verif tbody td.v-dif {{ background:#FDECEC !important; color:#B42318; font-weight:700; }}
       .tabla-verif tbody td.v-nd {{ color:{c['texto_suave']}; font-style:italic; }}
+      .tabla-verif tbody td.v-correcto {{ background:#C6E0B4 !important; color:#1F4E1F; font-weight:800;
+                                          outline:2px solid #375623; outline-offset:-2px; }}
+      .verif-resumen {{ font-weight:700; color:{c['primario']}; margin:10px 0 4px; }}
+      .verif-resumen.mal {{ color:#B42318; }}
       /* Ubicación por fuente y muestra visual (resumen de concordancia) */
       .ubic-titulo {{ color:{c['primario']}; font-weight:700; font-size:0.92rem; margin:10px 0 4px; }}
       .muestra-titulo {{ color:{c['primario']}; font-weight:700; font-size:0.8rem; margin:2px 0 3px; }}
@@ -1289,6 +1293,105 @@ def mostrar_verificacion(verif, nombre_hoja, comparacion=None):
         st.markdown(tabla, unsafe_allow_html=True)
         st.caption(LEYENDA_VERIFICACION)
 
+# Versión del cuadro para el RESUMEN DE CONCORDANCIA: dice de forma directa qué dato escribió mal el equipo
+# directivo en la autoevaluación, cuál es el correcto (Indicadores y Consolidado) y qué debe sugerir el usuario.
+CABECERA_RESUMEN = ["Dato de interés", "Celda", "Indicadores", "Consolidado",
+                    "Autoevaluación (escrito por el equipo directivo)",
+                    "Dato que debe escribirse (según Indicadores y Consolidado)", "Resultado"]
+LEYENDA_RESUMEN = ("Rojo = dato erróneo en la autoevaluación (o en el consolidado); verde = coincide. "
+                   "«Dato que debe escribirse» es el valor registrado en Indicadores y Consolidado.")
+
+def verificacion_resumen(verif, nombre_hoja, comparacion=None):
+    """{"etiqueta", "hay_error", "filas": [[(texto, clase)] por columna de CABECERA_RESUMEN], "tabla" (HTML),
+    "indicacion": {"bloque", "corregir": [(dato, escrito, correcto)], "revisar": [texto]}} o None si la hoja
+    no tiene datos de interés. clases: ref | v-ok | v-dif | v-nd | v-correcto | ""."""
+    filas = [f for f in (verif or {}).get("filas", []) if f[0] == nombre_hoja]
+    if not filas:
+        return None
+    cod = codigo_de_hoja(nombre_hoja)
+    datos_auto = (comparacion or {}).get(cod)
+    por_celda = {}
+    if datos_auto and datos_auto["hoja"] == nombre_hoja:
+        por_celda = {fa[2]: fa for fa in datos_auto["filas"] if fa[2]}
+    conf = datos_auto["conf"] if datos_auto else {}
+    filas_t, corregir, revisar = [], [], []
+    for _, t, c, va, vc, e in filas:
+        fa = por_celda.get(c)
+        texto_a, clase_a, debe, clase_debe, correcto = "—", "v-nd", "—", "", "—"
+        auto_mal = False
+        if fa:
+            etq, v_auto, _, ra, ea, rc, ec = fa
+            texto_a = "(en blanco)" if vacio(v_auto) else texto_auto(v_auto, conf)
+            auto_mal = ESTADOS_AUTO[ea][1] == "dif"
+            clase_a = "v-dif" if auto_mal else ("v-ok" if ea == "ok" else "v-nd")
+            if ra[0] == "valor":
+                correcto = ("dejar en blanco (Dato no disponible)" if es_sin_dato(ra[1])
+                            else texto_auto(ra[1], conf, True))
+        if e == "dif":                                   # Indicadores y Consolidado no coinciden entre sí
+            resultado = "⚠️ Indicadores y Consolidado no coinciden: confirme cuál es el dato correcto"
+            debe, clase_debe = f"Revisar: Indicadores {va} · Consolidado {vc}", "v-dif"
+            revisar.append(f"«{fa[0] if fa else t}»: Indicadores {va} · Consolidado {vc} · "
+                           f"autoevaluación {texto_a}.")
+        elif auto_mal:
+            fuente = "Indicadores y Consolidado" if e == "ok" else "Indicadores (el CE no está en el consolidado)"
+            resultado = f"❌ Dato erróneo en la autoevaluación: no coincide con {fuente}"
+            debe, clase_debe = correcto, "v-correcto"
+            corregir.append((fa[0], texto_a, correcto))
+        elif e == "no_encontrado":
+            resultado = "— No está en el consolidado"
+        elif fa and ea == "ok":
+            resultado = "✅ Correcto: coincide con Indicadores y Consolidado"
+        else:
+            resultado = "✅ Indicadores y Consolidado coinciden (sin dato en la autoevaluación)"
+        clase_c = {"ok": "v-ok", "dif": "v-dif"}.get(e, "v-nd")
+        clase_r = "v-dif" if resultado[0] in "❌⚠" else ""
+        filas_t.append([(t, ""), (c, ""), (va, "ref"), (vc, clase_c), (texto_a, clase_a), (debe, clase_debe),
+                        (resultado, clase_r)])
+    n = len(corregir)
+    if n:
+        etiqueta = (f"❌ Verificación con el consolidado: el equipo directivo escribió {n} dato"
+                    f"{'s erróneos' if n > 1 else ' erróneo'} en la autoevaluación, distinto"
+                    f"{'s' if n > 1 else ''} del dato correcto registrado en Indicadores y Consolidado")
+    else:
+        ok_c = sum(1 for f in filas if f[5] == "ok")
+        etiqueta = f"Verificación con el consolidado: {ok_c} de {len(filas)} datos coinciden con el consolidado"
+    if revisar:
+        etiqueta += f" · ⚠️ {len(revisar)} dato{'s' if len(revisar) > 1 else ''} con Indicadores y Consolidado distintos"
+    if comparacion is None:
+        etiqueta += " · autoevaluación no cargada"
+    cuerpo = "".join(
+        "<tr>" + "".join(f"<td class='{cl}'>{'<b>' + esc(tx) + '</b>' if cl in ('ref', 'v-correcto') else esc(tx)}</td>"
+                         for tx, cl in fila) + "</tr>" for fila in filas_t)
+    tabla = ("<div class='tabla-contenedor'><table class='tabla-excel tabla-verif'><thead><tr>"
+             + "".join(f"<th>{esc(h)}</th>" for h in CABECERA_RESUMEN)
+             + f"</tr></thead><tbody>{cuerpo}</tbody></table></div>")
+    return {"etiqueta": etiqueta, "hay_error": bool(corregir or revisar), "filas": filas_t, "tabla": tabla,
+            "indicacion": {"bloque": cod, "corregir": corregir, "revisar": revisar}}
+
+def textos_indicacion(ind):
+    """(título, [líneas]) de la indicación para el usuario, o None si no hay nada que corregir."""
+    if not ind["corregir"] and not ind["revisar"]:
+        return None
+    lineas = [f"«{dato}»: escribió {escrito} → debe escribir {correcto}." for dato, escrito, correcto in ind["corregir"]]
+    lineas += [f"Antes de sugerir un cambio, confirme el dato correcto de {r}" for r in ind["revisar"]]
+    if ind["corregir"]:
+        titulo = (f"👉 Indicación: sugiera al equipo directivo que corrija su autoevaluación (hoja «Datos de "
+                  f"métricas», bloque {ind['bloque']}) y escriba el dato correcto según Indicadores y Consolidado:")
+    else:
+        titulo = "👉 Indicación: Indicadores y Consolidado no coinciden; confirme el dato correcto antes de sugerir cambios:"
+    return titulo, lineas
+
+def mostrar_verificacion_resumen(cuadro):
+    st.markdown(f"<div class='verif-resumen {'mal' if cuadro['hay_error'] else ''}'>{esc(cuadro['etiqueta'])}</div>",
+                unsafe_allow_html=True)
+    st.markdown(cuadro["tabla"], unsafe_allow_html=True)
+    ind = textos_indicacion(cuadro["indicacion"])
+    if ind:
+        lista = "".join(f"<li>{esc(l)}</li>" for l in ind[1])
+        st.markdown(f"<div class='veredicto mal'><b style='display:inline'>{esc(ind[0])}</b><ul>{lista}</ul></div>",
+                    unsafe_allow_html=True)
+    st.caption(LEYENDA_RESUMEN)
+
 
 # B.3c Archivo de autoevaluación (tercer archivo) ------------------------------
 ESTADOS_AUTO = {"ok": ("✅ Coincide", "ok"), "dif": ("❌ Diferente", "dif"),
@@ -1575,11 +1678,9 @@ def ventana_resumen(libro, estado, verif=None, comparacion=None, consolidado=Non
         for n in incorrectas:
             with st.expander(f"❌ {n} — {len(estado[n])} dato{'s' if len(estado[n]) != 1 else ''}"):
                 st.markdown("\n".join(f"- {esc(p)}" for p in estado[n]))
-                cuadro = preparar_verificacion(verif, n, comparacion)   # mismo cuadro que en la hoja
+                cuadro = verificacion_resumen(verif, n, comparacion)   # qué dato está mal y cuál es el correcto
                 if cuadro:
-                    st.markdown(f"**{cuadro[0]}**")
-                    st.markdown(cuadro[2], unsafe_allow_html=True)
-                    st.caption(LEYENDA_VERIFICACION)
+                    mostrar_verificacion_resumen(cuadro)
                 mostrar_ubicaciones(ubicaciones_hoja(libro, n, verif, comparacion, consolidado, auto))
     st.caption("Se comparan los datos de interés de cada hoja con el consolidado y con la autoevaluación "
                "(si se cargaron). La hoja C4.2 se evalúa después de comparar los horarios.")
@@ -1602,7 +1703,8 @@ def ventana_resumen(libro, estado, verif=None, comparacion=None, consolidado=Non
 # Se dibuja una sola imagen larga (ancho de una hoja A4 a 150 ppp). El PNG es esa imagen; el PDF la
 # reparte en páginas A4 cortando siempre entre líneas o filas, nunca a la mitad de un texto.
 ANCHO_INFORME, ALTO_PAGINA, MARGEN_INFORME = 1240, 1754, 70
-COLORES_INFORME = {"v-ok": ("#E2EFDA", "#375623"), "v-dif": ("#FDECEC", "#B42318"), "v-nd": ("#FFFFFF", "#5B6B7C")}
+COLORES_INFORME = {"v-ok": ("#E2EFDA", "#375623"), "v-dif": ("#FDECEC", "#B42318"), "v-nd": ("#FFFFFF", "#5B6B7C"),
+                   "v-correcto": ("#C6E0B4", "#1F4E1F")}
 
 # La fuente de Pillow por defecto NO tiene tildes (salen como recuadros), por eso se busca DejaVu Sans en:
 # 1) la carpeta «fuentes/» junto a esta app, 2) matplotlib, 3) el sistema, 4) descarga desde internet.
@@ -1776,29 +1878,36 @@ def dibujar_informe(libro, estado, verif, comparacion, consolidado=None, auto=No
     else:
         lz.texto("Hojas con inconsistencias que deben revisarse:", 24, COLORES["primario"], True, despues=10)
         util = ANCHO_INFORME - 2 * MARGEN_INFORME
-        anchos = [int(util * p) for p in (0.30, 0.07, 0.13, 0.15, 0.13)]
+        anchos = [int(util * p) for p in (0.17, 0.06, 0.12, 0.12, 0.15, 0.16)]
         anchos.append(util - sum(anchos))
+        k_col = len(CABECERA_RESUMEN)
         for n in incorrectas:
             lz.texto(f"✖ {n} — {len(estado[n])} dato{'s' if len(estado[n]) != 1 else ''}", 21, "#B42318", True, despues=4)
             for p in estado[n]:
                 lz.texto(f"•  {p}", 17, sangria=18, despues=2)
-            cuadro = preparar_verificacion(verif, n, comparacion)
+            cuadro = verificacion_resumen(verif, n, comparacion)
             if cuadro:
                 lz.y += 6
-                lz.texto(cuadro[0], 16, COLORES["primario"], True, despues=4)
-                cab = ["Dato de interés", "Celda", "Indicadores", "Autoevaluación", "Consolidado", "Estado"]
-                lz.fila(cab, anchos, {k: COLORES["primario"] for k in range(6)}, {k: "white" for k in range(6)}, True)
-                for t, c, va, (ta, ca), (tc, cc), est in cuadro[3]:
-                    fondos = {3: COLORES_INFORME[ca][0], 4: COLORES_INFORME[cc][0]}
-                    colores = {3: COLORES_INFORME[ca][1], 4: COLORES_INFORME[cc][1],
-                               5: "#B42318" if "❌" in est else "#1E2A38"}
-                    lz.fila([t, c, va, ta, tc, est], anchos, fondos, colores)
+                lz.texto(cuadro["etiqueta"], 16, "#B42318" if cuadro["hay_error"] else COLORES["primario"], True,
+                         despues=4)
+                lz.fila(CABECERA_RESUMEN, anchos, {k: COLORES["primario"] for k in range(k_col)},
+                        {k: "white" for k in range(k_col)}, True, tam=14)
+                for fila in cuadro["filas"]:
+                    fondos = {k: COLORES_INFORME.get(cl, ("#FFFFFF", ""))[0] for k, (_, cl) in enumerate(fila)}
+                    colores = {k: COLORES_INFORME.get(cl, ("", "#1E2A38"))[1] for k, (_, cl) in enumerate(fila)}
+                    lz.fila([tx for tx, _ in fila], anchos, fondos, colores, tam=14)
+                ind = textos_indicacion(cuadro["indicacion"])
+                if ind:
+                    lz.y += 6
+                    lz.texto(ind[0], 16, "#B42318", True, despues=2)
+                    for linea in ind[1]:
+                        lz.texto(f"•  {linea}", 16, "#B42318", sangria=18, despues=2)
             dibujar_ubicaciones(lz, ubicaciones_hoja(libro, n, verif, comparacion, consolidado, auto), util)
             lz.y += 18
     if correctas:
         lz.texto("Hojas correctas:", 20, "#375623", True, despues=2)
         lz.texto(" · ".join(correctas), 16, despues=10)
-    lz.texto(LEYENDA_VERIFICACION + " La hoja C4.2 se evalúa después de comparar los horarios.",
+    lz.texto(LEYENDA_RESUMEN + " La hoja C4.2 se evalúa después de comparar los horarios.",
              14, COLORES["texto_suave"])
     return lz.imagen(), lz.cortes
 
