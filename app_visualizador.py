@@ -2476,7 +2476,8 @@ def ultimo_por_tipo(df):
 
 def antes_despues(ult):
     """Una fila por CE e indicador con el estado inicial, el corregido y el resultado."""
-    base = ["codigo_ce", "hoja", "nombre_ce", "indicador", "estado", "n_inconsistencias", "detalle", "fecha"]
+    base = ["codigo_ce", "hoja", "nombre_ce", "indicador", "estado", "n_inconsistencias", "detalle", "fecha",
+            "registrado_por"]
     ini = ult[ult["tipo_revision"] == "Inicial"][base]
     cor = ult[ult["tipo_revision"] == "Corregida"][base]
     m = ini.merge(cor, on=["codigo_ce", "hoja"], how="outer", suffixes=("_ini", "_cor"))
@@ -2599,19 +2600,27 @@ def etiqueta_ce(codigo, nombre, largo=38):
     t = f"{codigo} — {nombre}".strip(" —")
     return t if len(t) <= largo else t[:largo - 1] + "…"
 
+NOMBRES_DETALLE = {"codigo_ce": "Código CE", "nombre_ce": "Centro escolar", "indicador": "Indicador", "hoja": "Hoja",
+                   "estado_ini": "Estado inicial", "estado_cor": "Estado corregida", "resultado": "Resultado",
+                   "n_inconsistencias_ini": "Datos inconsistentes (inicial)",
+                   "n_inconsistencias_cor": "Datos inconsistentes (corregida)",
+                   "fecha_ini": "Fecha inicial", "registrado_por_ini": "Registrado por (inicial)",
+                   "fecha_cor": "Fecha corregida", "registrado_por_cor": "Registrado por (corregida)",
+                   "detalle_ini": "Detalle inicial", "detalle_cor": "Detalle corregida"}
+
+def detalle_antes_despues(ad, con_hoja=True):
+    """Tabla del antes y después con todas las variables, incluido quién registró cada revisión y cuándo."""
+    cols = [c for c in NOMBRES_DETALLE if con_hoja or c != "hoja"]
+    t = ad[cols].rename(columns=NOMBRES_DETALLE)
+    for col in ("Datos inconsistentes (inicial)", "Datos inconsistentes (corregida)"):
+        t[col] = pd.to_numeric(t[col], errors="coerce").astype("Int64")   # sin decimales aunque falte una revisión
+    return t
+
 def excel_supervision(registro, ult, ad, por_ce, por_ind, matriz, avance):
     """Libro Excel con el avance, los resúmenes, el antes/después, la matriz, el registro completo y un gráfico."""
     from openpyxl.chart import BarChart, Reference
     from openpyxl.styles import Font, PatternFill, Alignment
-    salida = ad.rename(columns={"codigo_ce": "Código CE", "nombre_ce": "Centro escolar", "indicador": "Indicador",
-                                "hoja": "Hoja", "fecha_ini": "Fecha inicial", "estado_ini": "Estado inicial",
-                                "n_inconsistencias_ini": "Datos inconsistentes (inicial)", "detalle_ini": "Detalle inicial",
-                                "fecha_cor": "Fecha corregida", "estado_cor": "Estado corregida",
-                                "n_inconsistencias_cor": "Datos inconsistentes (corregida)", "detalle_cor": "Detalle corregida",
-                                "resultado": "Resultado"})
-    salida = salida[["Código CE", "Centro escolar", "Indicador", "Hoja", "Estado inicial", "Estado corregida", "Resultado",
-                     "Datos inconsistentes (inicial)", "Datos inconsistentes (corregida)", "Fecha inicial",
-                     "Fecha corregida", "Detalle inicial", "Detalle corregida"]]
+    salida = detalle_antes_despues(ad)
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as w:
         avance.to_excel(w, sheet_name="Avance por CE", index=False)
@@ -2737,14 +2746,18 @@ def mostrar_supervision():
     else:
         orden_ce = (t.drop_duplicates("codigo_ce").assign(_l=lambda x: x["codigo_ce"].str.len())
                     .sort_values(["pend", "_l", "codigo_ce"], ascending=[False, True, True])["CE"].tolist())
-        t = t.assign(Inicial=t["estado_ini"].fillna("—"), Corregida=t["estado_cor"].fillna("—"))
+        t = t.assign(Inicial=t["estado_ini"].fillna("—"), Corregida=t["estado_cor"].fillna("—"),
+                     reg_ini=(t["registrado_por_ini"].fillna("—") + " · " + t["fecha_ini"].fillna("—")),
+                     reg_cor=(t["registrado_por_cor"].fillna("—") + " · " + t["fecha_cor"].fillna("—")))
         st.altair_chart(alt.Chart(t).mark_rect(stroke="white", strokeWidth=1).encode(
             x=alt.X("indicador:N", sort=orden, title=None, axis=alt.Axis(orient="top", labelAngle=-90)),
             y=alt.Y("CE:N", sort=orden_ce, title=None, axis=alt.Axis(labelLimit=260)),
             color=alt.Color("resultado:N", title="Resultado", legend=alt.Legend(orient="bottom", columns=4),
                             scale=alt.Scale(domain=list(COLORES_MAPA), range=list(COLORES_MAPA.values()))),
             tooltip=["CE", alt.Tooltip("indicador:N", title="Indicador"), "Inicial", "Corregida",
-                     alt.Tooltip("resultado:N", title="Resultado"), alt.Tooltip("pend:Q", title="Pendientes del CE")]
+                     alt.Tooltip("resultado:N", title="Resultado"), alt.Tooltip("pend:Q", title="Pendientes del CE"),
+                     alt.Tooltip("reg_ini:N", title="Registró la inicial"),
+                     alt.Tooltip("reg_cor:N", title="Registró la corregida")]
         ).properties(height=max(120, 17 * len(orden_ce))), use_container_width=True)
         st.caption("Ordenado de más a menos pendientes. Las columnas con mucho rojo señalan indicadores que a los CE les "
                    "cuesta reportar bien.")
@@ -2757,12 +2770,9 @@ def mostrar_supervision():
     with st.expander("Resumen por indicador"):
         st.dataframe(por_ind, use_container_width=True, hide_index=True)
     with st.expander("Detalle de cada indicador (antes y después)"):
-        st.dataframe(ad[["codigo_ce", "nombre_ce", "indicador", "estado_ini", "estado_cor", "resultado", "detalle_ini",
-                         "detalle_cor"]].rename(columns={"codigo_ce": "Código CE", "nombre_ce": "Centro escolar",
-                                                         "indicador": "Indicador", "estado_ini": "Inicial",
-                                                         "estado_cor": "Corregida", "resultado": "Resultado",
-                                                         "detalle_ini": "Detalle inicial", "detalle_cor": "Detalle corregida"}),
-                     use_container_width=True, hide_index=True)
+        st.caption("Una fila por CE e indicador con el último registro inicial y corregido: estados, resultado, cuántos "
+                   "datos inconsistentes hubo, fecha, correo de quien registró cada revisión y el detalle.")
+        st.dataframe(detalle_antes_despues(ad, con_hoja=False), use_container_width=True, hide_index=True)
     st.download_button("Exportar a Excel", excel_supervision(registro, ult, ad, por_ce, por_ind, matriz, avance),
                        f"supervision_autoevaluacion_{dt.datetime.now(ZONA_HORARIA):%Y%m%d_%H%M}.xlsx",
                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
