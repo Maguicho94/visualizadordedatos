@@ -10,7 +10,7 @@
 # =====================================================================
 # PARTE 0 · CONFIGURACIÓN
 # =====================================================================
-import os, re, io, html, hmac, hashlib, threading, time, unicodedata, datetime as dt
+import os, re, io, json, html, hmac, hashlib, threading, time, unicodedata, datetime as dt
 import openpyxl
 import pandas as pd
 import requests
@@ -552,8 +552,13 @@ def leer_autoevaluacion(contenido):
             else:
                 actual["datos"].append((formatear(b), a_numero(c)))
                 actual["filas_datos"].append(n_fila)             # el valor está en la columna C de esta fila
+    try:                                                         # para el análisis de Supervisión (A.6d)
+        perfil = perfil_de_libro(wb)
+    except Exception:
+        perfil = None
     return {"nombre": nombre, "codigo": codigo, "indicadores": indicadores,
-            "hoja_metricas": ws_m.title, "metricas": metricas}
+            "hoja_metricas": ws_m.title, "metricas": metricas, "perfil": perfil,
+            "huella": hashlib.sha256(contenido).hexdigest()[:16]}
 
 def concordancia_autoevaluacion(libro, auto):
     """(código coincide, nombre coincide). Sin coincidencia de código no se compara nada."""
@@ -640,6 +645,169 @@ def comparar_autoevaluacion(libro, auto, consolidado, horarios):
         resultado[cod] = {"hoja": nombre_hoja, "titulo": ind["titulo"], "estado_dato": ind["estado"],
                           "resultado": ind["resultado"], "conf": conf, "filas": filas}
     return resultado
+
+# A.6d Perfil de llenado de la autoevaluación (para el «Análisis exhaustivo» de Supervisión) ----------
+# El instrumento pide completar SOLO las celdas amarillas (las azules son fórmulas). El perfil anota, hoja por
+# hoja, qué campos a completar quedaron llenos y cuántas palabras tiene cada texto. Es pequeño (texto
+# JSON) para guardarlo en la pestaña «completitud» de la hoja de registro sin guardar el archivo completo.
+CAMPOS_A = ["Nombre del CE", "Código de infraestructura", "Departamento", "Distrito", "Director(a)",
+            "Subdirector(a)", "Líder de calidad", "Técnico de Gestión Escolar", "Año lectivo",
+            "Periodo de datos (desde – hasta)", "Nº de estudiantes del PME", "Nº de docentes del PME",
+            "Nº de secciones del PME", "¿Es la primera autoevaluación del CE?", "Fecha de aplicación",
+            "Índice global del año anterior"]
+CAMPO_PRIMERA, CAMPO_INDICE_ANTERIOR, CAMPO_SUBDIRECTOR = CAMPOS_A[13], CAMPOS_A[15], CAMPOS_A[5]
+CODIGO_SUBCATEGORIA = re.compile(r"C\d\.\d")
+
+def contar_palabras(v):
+    """Palabras (letras o números seguidos) de una celda; 0 si está vacía."""
+    return 0 if vacio(v) else len(re.findall(r"\w+", str(v)))
+
+def numero_o_texto(v, decimales=4):
+    v = a_numero(v)
+    return round(v, decimales) if es_numero(v) else ("" if vacio(v) else str(v).strip())
+
+def columnas_por_encabezado(ws, claves, max_fila=12):
+    """(fila del encabezado, {clave: columna}) de la primera fila que contiene todas las claves (inicio del texto)."""
+    for fila in ws.iter_rows(min_row=1, max_row=max_fila):
+        textos = {c.column: quitar_acentos(c.value).strip() for c in fila if isinstance(c.value, str)}
+        cols = {k: next((col for col, t in textos.items() if t.startswith(k)), None) for k in claves}
+        if all(cols.values()):
+            return fila[0].row, cols
+    return None, {}
+
+def perfil_a(ws):
+    """{campo: 1 lleno / 0 vacío} de «A. Datos generales» y la respuesta a «¿Es la primera autoevaluación?»."""
+    etiquetas = {}
+    for fila in ws.iter_rows(min_row=1, max_row=15):
+        for c in fila:
+            if isinstance(c.value, str):
+                etiquetas[quitar_acentos(c.value).strip()] = ws.cell(c.row, c.column + 1).value
+    perfil = {campo: int(not vacio(etiquetas.get(quitar_acentos(campo)))) for campo in CAMPOS_A}
+    perfil["_primera"] = formatear(etiquetas.get(quitar_acentos(CAMPO_PRIMERA)))
+    return perfil
+
+def perfil_b(ws):
+    """Una lista [nombre, cargo, categorías (1/0), cargo escrito] por cada integrante anotado en «B. Equipo»."""
+    inicio = None
+    for fila in ws.iter_rows(min_row=1, max_row=ws.max_row):
+        a = quitar_acentos(fila[0].value).strip() if isinstance(fila[0].value, str) else ""
+        if a.startswith("b. equipo"):
+            inicio = fila[0].row
+        elif inicio and a == "nombre":
+            inicio = fila[0].row + 1                 # primera fila de integrantes
+            break
+    if not inicio:
+        return []
+    filas = []
+    for r in range(inicio, ws.max_row + 1):
+        valores = [ws.cell(r, c).value for c in (1, 2, 3)]
+        if any(not vacio(v) for v in valores):
+            filas.append([int(not vacio(v)) for v in valores] + [formatear(valores[1])[:40]])
+    return filas
+
+def perfil_metricas(ws):
+    """{subcategoría: [estado del dato, valores de entrada, llenos]} de «Datos de métricas». Los valores de entrada
+    son las filas con texto en la columna B entre el código (C1.1…) y «Resultado de la métrica», que se calcula
+    solo. Se ubican por esa estructura y no por el color, porque al pegar datos algunos CE borraron el amarillo."""
+    bloques, actual = {}, None
+    for a, b, c, d in ws.iter_rows(min_row=1, max_row=ws.max_row, max_col=4, values_only=True):
+        if CODIGO_SUBCATEGORIA.fullmatch(formatear(a)):
+            actual = bloques[formatear(a)] = [formatear(d), 0, 0]
+        elif actual is not None and not vacio(b):
+            if quitar_acentos(formatear(b)).startswith("resultado de la metrica"):
+                actual = None                        # fin del bloque
+            else:
+                actual[1] += 1
+                actual[2] += int(not vacio(c))
+    return bloques
+
+def perfil_matriz(ws):
+    """{subcategoría: [nivel, resultado, palabras de la evidencia, prioridad]} de «C Matriz»."""
+    fila_enc, cols = columnas_por_encabezado(ws, ["codigo", "resultado", "nivel", "evidencia", "prioridad"])
+    if not fila_enc:
+        return {}
+    filas = {}
+    for r in range(fila_enc + 1, ws.max_row + 1):
+        cod = formatear(ws.cell(r, cols["codigo"]).value)
+        if CODIGO_SUBCATEGORIA.fullmatch(cod):
+            filas[cod] = [numero_o_texto(ws.cell(r, cols["nivel"]).value),
+                          numero_o_texto(ws.cell(r, cols["resultado"]).value),
+                          contar_palabras(ws.cell(r, cols["evidencia"]).value),
+                          formatear(ws.cell(r, cols["prioridad"]).value)]
+    return filas
+
+def perfil_analisis(ws):
+    """{subcategoría: [nivel, resultado, prioridad, palabras de la causa, palabras de las acciones]} de la
+    tabla F.1 (brechas priorizadas) de «F Análisis». Las filas se llenan solas con los niveles 1 y 2."""
+    fila_enc, cols = columnas_por_encabezado(ws, ["codigo", "nivel", "prioridad", "resultado", "causa", "posibles"])
+    if not fila_enc:
+        return {}
+    filas = {}
+    for r in range(fila_enc + 1, ws.max_row + 1):
+        a = ws.cell(r, 1).value
+        if isinstance(a, str) and re.match(r"\s*F\.\d", a):   # empieza la tabla F.2
+            break
+        cod = formatear(ws.cell(r, cols["codigo"]).value)
+        if CODIGO_SUBCATEGORIA.fullmatch(cod) and cod not in filas:
+            filas[cod] = [numero_o_texto(ws.cell(r, cols["nivel"]).value),
+                          numero_o_texto(ws.cell(r, cols["resultado"]).value),
+                          formatear(ws.cell(r, cols["prioridad"]).value),
+                          contar_palabras(ws.cell(r, cols["causa"]).value),
+                          contar_palabras(ws.cell(r, cols["posibles"]).value)]
+    return filas
+
+def perfil_buenas_practicas(ws):
+    """{subcategoría: [nivel, palabras de la práctica, palabras de «cómo se sostiene»]} de la tabla F.2 (buenas
+    prácticas para documentar y transferir; se llena sola con el nivel 4). Cada texto ocupa dos columnas
+    combinadas (E:F y G:H); se leen ambas por si el CE escribió en la segunda."""
+    inicio = next((c.row for c in ws["A"] if isinstance(c.value, str) and re.match(r"\s*F\.2", c.value)), None)
+    if not inicio:
+        return {}
+    fila_enc = cols = None
+    for r in range(inicio, min(inicio + 6, ws.max_row) + 1):
+        textos = {c.column: quitar_acentos(c.value).strip() for c in ws[r] if isinstance(c.value, str)}
+        encontrados = {k: next((col for col, t in textos.items() if t.startswith(k)), None)
+                       for k in ("codigo", "nivel", "practica", "como se sostiene")}
+        if all(encontrados.values()):
+            fila_enc, cols = r, encontrados
+            break
+    if not fila_enc:
+        return {}
+    texto = lambda r, col: " ".join(formatear(ws.cell(r, c).value) for c in (col, col + 1))
+    filas = {}
+    for r in range(fila_enc + 1, ws.max_row + 1):
+        a = ws.cell(r, 1).value
+        if isinstance(a, str) and re.match(r"\s*F\.\d", a):   # otra tabla
+            break
+        cod = formatear(ws.cell(r, cols["codigo"]).value)
+        if CODIGO_SUBCATEGORIA.fullmatch(cod) and cod not in filas:
+            filas[cod] = [numero_o_texto(ws.cell(r, cols["nivel"]).value),
+                          contar_palabras(texto(r, cols["practica"])),
+                          contar_palabras(texto(r, cols["como se sostiene"]))]
+    return filas
+
+def perfil_de_libro(wb):
+    """Perfil de llenado de las hojas A-B Datos, Datos de métricas, C Matriz y F Análisis (tablas F.1 y F.2);
+    las que falten quedan vacías."""
+    hojas = {"A": buscar_hoja_por_nombre(wb, "a-b", "datos"), "M": buscar_hoja_por_nombre(wb, "datos de metricas"),
+             "C": buscar_hoja_por_nombre(wb, "c matriz"), "F": buscar_hoja_por_nombre(wb, "f analisis")}
+    ab = hojas["A"]
+    return {"A": perfil_a(ab) if ab else {}, "B": perfil_b(ab) if ab else [],
+            "M": perfil_metricas(hojas["M"]) if hojas["M"] else {},
+            "C": perfil_matriz(hojas["C"]) if hojas["C"] else {},
+            "F": perfil_analisis(hojas["F"]) if hojas["F"] else {},
+            "F2": perfil_buenas_practicas(hojas["F"]) if hojas["F"] else {}}
+
+@st.cache_data(show_spinner=False, ttl=TTL_CACHE, max_entries=300)
+def perfil_de_archivo(contenido):
+    """(código, nombre, perfil) de un archivo de autoevaluación; error si no tiene la hoja «A-B Datos»."""
+    wb = openpyxl.load_workbook(io.BytesIO(contenido), data_only=True)
+    ws_ab = buscar_hoja_por_nombre(wb, "a-b", "datos")
+    if not ws_ab:
+        raise ValueError("no tiene la hoja «A-B Datos»")
+    nombre = formatear(valor_junto_a(ws_ab, "nombre del ce", "B5"))
+    codigo = formatear(valor_junto_a(ws_ab, "codigo de infraestructura", "D5")).replace(" ", "").split(".")[0]
+    return codigo, nombre, perfil_de_libro(wb)
 
 # A.7 Descarga desde Google Drive (solo para el consolidado configurado en Secrets: consolidado_drive) ------
 def id_de_drive(link):
@@ -1046,7 +1214,7 @@ def pedir_contrasena():
     return False
 
 CLAVES_ARCHIVOS = ("libro", "auto", "auto_nombre", "_resultado_horarios", "_resumen_visto", "tipo_revision",
-                   "_registro_hecho", "_registro_pendiente", "_confirmar_salida")
+                   "_registro_hecho", "_registro_pendiente", "_confirmar_salida", "_perfil_guardado")
 CLAVES_HORARIOS = ("_horario_director", "_horario_tge")   # ver fuente_horario (hoja C4.2)
 
 def claves_horario(clave):
@@ -2632,6 +2800,14 @@ def excel_supervision(registro, ult, ad, por_ce, por_ind, matriz, avance):
     return buf.getvalue()
 
 def mostrar_supervision():
+    """Dos pestañas: el registro de revisiones (antes y después) y el análisis exhaustivo de la etapa inicial."""
+    registro, analisis = st.tabs(["📋 Registro de revisiones", f"🔎 {TITULO_ANALISIS}"])
+    with registro:
+        mostrar_registro_revisiones()
+    with analisis:
+        mostrar_analisis_exhaustivo()
+
+def mostrar_registro_revisiones():
     import altair as alt
     alt.data_transformers.disable_max_rows()             # 194 CE × 20 indicadores supera el límite por defecto
     st.markdown("<div class='paso'><b>Supervisión · Registro de revisiones de los Centros Escolares</b>"
@@ -2765,6 +2941,745 @@ def mostrar_supervision():
                        icon=":material/download:", type="primary")
 
 
+# B.7b Análisis exhaustivo de la autoevaluación inicial (segunda pestaña de Supervisión) ----------------
+# Fuentes: (1) el perfil de llenado de cada autoevaluación que recibe la página (se guarda solo al cargarla en
+# «Revisión del CE», en la pestaña «completitud» de la hoja de registro); (2) archivos que el supervisor sube aquí
+# (.xlsx o .zip), que no se guardan; (3) la programación de visitas: qué líderes de calidad (capacitadores)
+# apoyaron a cada CE; (4) el registro de revisiones (consistencia de «Datos de métricas» en la revisión inicial).
+TITULO_ANALISIS = ("Análisis exhaustivo de autoevaluación etapa inicial "
+                   "(proceso finalizado en semana de formación)")
+COLUMNAS_COMPLETITUD = ["fecha", "codigo_ce", "nombre_ce", "tipo_revision", "registrado_por", "archivo", "huella",
+                        "seccion", "datos"]
+PESTANA_COMPLETITUD = "completitud"
+SECCIONES_PERFIL = ("A", "B", "M", "C", "F", "F2")
+COMPONENTES = {"A": "A. Datos generales", "B": "B. Equipo", "M": "Datos de métricas", "C": "C Matriz",
+               "F": "F.1 Brechas priorizadas", "F2": "F.2 Buenas prácticas"}
+NIVELES_LLENADO = {"Completo (90–100)": "#375623", "Casi completo (70–89)": "#A9D08E",
+                   "Incompleto (50–69)": "#F4B183", "Muy incompleto (<50)": "#B42318", "Sin archivo": "#D9D9D9"}
+COLORES_NIVEL_C = {"1": "#B42318", "2": "#F4B183", "3": "#A9D08E", "4": "#375623", "N/A": "#BFBFBF",
+                   "Sin nivel": "#E7E6E6"}
+COLORES_ESTADO_M = {"Con dato": "#2E75B6", "Sin registro": "#F4B183", "No disponible": "#BFBFBF",
+                    "Sin elegir": "#B42318"}
+COLORES_PRIORIDAD = {"Sí": "#1F4E79", "No": "#9DC3E6", "Vacía": "#F1A9A0"}
+DIAS_VISITA = ["Lunes 14 dic", "Martes 15 dic", "Miércoles 16 dic", "Jueves 17 dic"]
+ARCHIVO_PROGRAMACION = os.path.join(CARPETA, "programacion_visitas.cifrado")   # cifrar_programacion.py
+
+def guardar_perfil(auto, nombre_archivo, tipo):
+    """Guarda el perfil de llenado de la autoevaluación cargada (6 filas: A, B, M, C, F, F2) en «completitud»."""
+    ahora = dt.datetime.now(ZONA_HORARIA)
+    correo = str(st.user.get("email", "") or "")
+    filas = [[f"{ahora:%Y-%m-%d %H:%M:%S}", auto["codigo"], auto["nombre"], tipo, correo, nombre_archivo,
+              auto.get("huella", ""), sec, json.dumps(auto["perfil"].get(sec, {}), ensure_ascii=False,
+                                                      separators=(",", ":"))]
+             for sec in SECCIONES_PERFIL]
+    llamar_registro("agregar", columnas=COLUMNAS_COMPLETITUD, pestana=PESTANA_COMPLETITUD, filas=filas)
+    leer_completitud.clear()
+
+def guardar_perfil_una_vez(auto, nombre_archivo):
+    """Al cargar la autoevaluación en «Revisión del CE»: guarda su perfil una sola vez por sesión, archivo y tipo."""
+    tipo = st.session_state.get("tipo_revision") or "Inicial"
+    marca = (auto.get("huella"), tipo)
+    if not auto.get("perfil") or not registro_configurado() or st.session_state.get("_perfil_guardado") == marca:
+        return
+    st.session_state["_perfil_guardado"] = marca          # aunque falle, no se reintenta en cada clic
+    try:
+        guardar_perfil(auto, nombre_archivo, tipo)
+    except Exception as e:
+        st.sidebar.caption(f"No se pudo guardar el perfil de llenado para supervisión: {e}")
+
+@st.cache_data(ttl=60, show_spinner="Leyendo los perfiles de llenado…")
+def leer_completitud():
+    valores = llamar_registro("leer", columnas=COLUMNAS_COMPLETITUD, pestana=PESTANA_COMPLETITUD).get("filas", [])
+    filas = [[str(x) for x in f][:len(COLUMNAS_COMPLETITUD)] for f in valores[1:]]
+    return pd.DataFrame([f + [""] * (len(COLUMNAS_COMPLETITUD) - len(f)) for f in filas],
+                        columns=COLUMNAS_COMPLETITUD)
+
+def perfiles_del_registro(df, tipo="Inicial"):
+    """{código: datos de la PRIMERA carga de ese CE y tipo} a partir de la pestaña «completitud». Se usa la primera
+    (no la más reciente) para que el análisis de la etapa inicial sea siempre la entrega original, aunque después
+    alguien vuelva a cargar como «Inicial» un archivo ya corregido."""
+    df = df[(df["tipo_revision"] == tipo) & (df["codigo_ce"] != "")]
+    if df.empty:
+        return {}
+    perfiles = {}
+    for cod, grupo in df.sort_values("fecha", kind="stable").groupby("codigo_ce"):
+        primera = grupo.iloc[0]                  # misma fecha y mismo archivo = las 6 filas de esa carga
+        grupo = grupo[(grupo["fecha"] == primera["fecha"]) & (grupo["huella"] == primera["huella"])]
+        perfil = {}
+        for _, fila in grupo.iterrows():
+            try:
+                perfil[fila["seccion"]] = json.loads(fila["datos"])
+            except ValueError:
+                pass
+        f = grupo.iloc[0]
+        perfiles[cod] = {"nombre": f["nombre_ce"], "perfil": perfil, "origen": "Página web (Revisión del CE)",
+                         "fecha": f["fecha"], "registrado_por": f["registrado_por"], "archivo": f["archivo"]}
+    return perfiles
+
+# Programación de visitas (líderes de calidad por CE) ---------------------------------------------
+def programacion_de_html(texto):
+    """Lista de CE de la página «Programación de Visitas» (datos JSON dentro de <script id="data">)."""
+    m = re.search(r'<script id="data" type="application/json">(.*?)</script>', texto, re.S)
+    if not m:
+        raise ValueError("no se encontraron los datos de las visitas en el archivo HTML.")
+    datos = json.loads(m.group(1))
+    salida = []
+    for v in datos.get("v", []):
+        d = v.get("d")
+        salida.append({"codigo": str(v.get("c", "")).strip(), "centro": v.get("n", ""), "pareja": v.get("p", ""),
+                       "lideres": [x.strip() for x in str(v.get("who", "")).split("/") if x.strip()],
+                       "dia": DIAS_VISITA[d] if isinstance(d, int) and 0 <= d < len(DIAS_VISITA) else "",
+                       "departamento": v.get("dep", ""), "distrito": v.get("dis", "")})
+    return salida
+
+@st.cache_data(show_spinner=False, ttl=3600, max_entries=3)
+def leer_programacion(contenido):
+    """Acepta la página HTML de la programación, o el archivo cifrado con cifrar_programacion.py (JSON)."""
+    datos = descifrar(contenido) if es_cifrado(contenido) else contenido
+    texto = datos.decode("utf-8", errors="replace")
+    if texto.lstrip().startswith("["):
+        return json.loads(texto)
+    return programacion_de_html(texto)
+
+def obtener_programacion():
+    """(lista de CE con sus líderes, origen) desde el archivo subido aquí, el cifrado junto a la app o el HTML local."""
+    subido = st.session_state.get("_programacion_subida")
+    if subido:
+        return leer_programacion(subido[0]), subido[1]
+    candidatos = [ARCHIVO_PROGRAMACION] + sorted(
+        os.path.join(CARPETA, n) for n in os.listdir(CARPETA)
+        if n.lower().endswith(".html") and "programaci" in quitar_acentos(n))
+    error = None
+    for ruta in candidatos:
+        if os.path.exists(ruta):
+            try:
+                with open(ruta, "rb") as f:
+                    return leer_programacion(f.read()), os.path.basename(ruta)
+            except Exception as e:              # p. ej., falta la clave: se prueba el siguiente archivo
+                error = e
+    if error:
+        raise error
+    return [], ""
+
+# Archivos subidos en la pestaña (uno o varios .xlsx, o un .zip) ----------------------------------
+def archivos_de_zip(contenido):
+    """[(nombre, bytes)] de los .xlsx del zip. Si hay archivos «Instrumento…»/«…autoevaluación…», solo esos."""
+    import zipfile
+    with zipfile.ZipFile(io.BytesIO(contenido)) as z:
+        nombres = [n for n in z.namelist() if n.lower().endswith((".xlsx", ".xlsm"))
+                   and not os.path.basename(n).startswith("~$")]
+        clave = [n for n in nombres if re.search(r"instrumento|autoevaluaci", quitar_acentos(os.path.basename(n)))]
+        return [(n, z.read(n)) for n in (clave or nombres)]
+
+def perfiles_subidos(archivos):
+    """{código: datos del perfil} de los archivos subidos en la pestaña; y la lista de los que no se pudieron leer."""
+    perfiles, errores, lista = {}, [], []
+    for a in archivos:
+        contenido = a.getvalue()
+        lista += archivos_de_zip(contenido) if a.name.lower().endswith(".zip") else [(a.name, contenido)]
+    barra = st.progress(0.0, text="Leyendo los archivos de autoevaluación…") if len(lista) > 3 else None
+    for i, (nombre, contenido) in enumerate(lista, start=1):
+        try:
+            cod, nom, perfil = perfil_de_archivo(contenido)
+            if not cod:                              # sin código en D5: se toma del nombre del archivo o carpeta
+                en_nombre = re.findall(r"(?<!\d)(\d{5})(?!\d)", nombre)
+                cod = en_nombre[-1] if en_nombre else ""
+            if not cod:
+                raise ValueError("no tiene el código de infraestructura (D5 de «A-B Datos») ni en el nombre")
+            perfiles[cod] = {"nombre": nom, "perfil": perfil, "origen": "Subido en esta pestaña", "fecha": "",
+                             "registrado_por": "", "archivo": os.path.basename(nombre)}
+        except Exception as e:
+            errores.append(f"{os.path.basename(nombre)}: {e}")
+        if barra:
+            barra.progress(i / len(lista), text=f"Leyendo los archivos de autoevaluación… {i} de {len(lista)}")
+    if barra:
+        barra.empty()
+    return perfiles, errores
+
+# Puntajes de llenado e índice de efectividad -----------------------------------------------------
+def es_na(v):
+    return quitar_acentos(v).strip() in ("n/a", "na", "no aplica")
+
+def puntajes_perfil(p):
+    """{componente: fracción 0–1 de campos requeridos llenos, o None si no aplica}. Reglas:
+    A: los 16 campos menos Subdirector(a) (puede no existir); el índice del año anterior solo si NO es la primera
+       autoevaluación. B: nombre, cargo y categorías de cada integrante anotado (sin integrantes = 0).
+    Métricas: cada subcategoría con estado elegido y, si es «Con dato», con todos sus valores de entrada.
+    C Matriz: evidencia y prioridad de cada subcategoría valorada (sin N/A). F.1: causa y acciones de cada brecha
+    (si el CE no tiene brechas, no aplica). F.2: práctica y cómo se sostiene de cada subcategoría en nivel 4 (si
+    no tiene ninguna, no aplica)."""
+    a = p.get("A") or {}
+    primera = quitar_acentos(a.get("_primera", "")).strip()
+    req_a = [c for c in CAMPOS_A if c != CAMPO_SUBDIRECTOR and (c != CAMPO_INDICE_ANTERIOR or primera == "no")]
+    b, m = p.get("B") or [], p.get("M") or {}
+    c = [v for v in (p.get("C") or {}).values() if not es_na(v[0])]
+    f = list((p.get("F") or {}).values())
+    f2 = list((p.get("F2") or {}).values())
+    return {"A": sum(a.get(k, 0) for k in req_a) / len(req_a) if a else 0.0,
+            "B": sum(sum(x[:3]) for x in b) / (3 * len(b)) if b else 0.0,
+            "M": (sum(1 for e, req, llenos in m.values() if e and (e != "Con dato" or llenos >= req)) / len(m)
+                  if m else 0.0),
+            "C": (sum((v[2] > 0) + (not vacio(v[3])) for v in c) / (2 * len(c))) if c else 0.0,
+            "F": (sum((v[3] > 0) + (v[4] > 0) for v in f) / (2 * len(f))) if f else None,
+            "F2": (sum((v[1] > 0) + (v[2] > 0) for v in f2) / (2 * len(f2))) if f2 else None}
+
+def nivel_llenado(indice):
+    if indice is None or pd.isna(indice):
+        return "Sin archivo"
+    return ("Completo (90–100)" if indice >= 90 else "Casi completo (70–89)" if indice >= 70
+            else "Incompleto (50–69)" if indice >= 50 else "Muy incompleto (<50)")
+
+def tablas_analisis(perfiles, programacion, consistencia):
+    """DataFrames del análisis: uno por CE (índice) y uno largo por hoja (A, B, métricas, C, F.1, F.2)."""
+    prog = {x["codigo"]: x for x in programacion}
+    filas, a_l, b_l, m_l, c_l, f_l, f2_l = [], [], [], [], [], [], []
+    for cod in sorted(set(prog) | set(perfiles), key=lambda c: (len(c), c)):
+        x, pf = prog.get(cod, {}), perfiles.get(cod)
+        fila = {"Código CE": cod, "Centro escolar": x.get("centro") or (pf or {}).get("nombre", ""),
+                "Día de visita": x.get("dia", ""), "Pareja": x.get("pareja", ""),
+                "Líderes de calidad": " / ".join(x.get("lideres", [])),
+                "Departamento": x.get("departamento", ""), "Distrito": x.get("distrito", ""),
+                "Origen del archivo": pf["origen"] if pf else "Sin archivo",
+                "Fecha": pf["fecha"] if pf else "", "Registrado por": pf["registrado_por"] if pf else "",
+                "Archivo": pf["archivo"] if pf else ""}
+        if pf:
+            p = pf["perfil"]
+            pts = puntajes_perfil(p)
+            validos = [v for v in pts.values() if v is not None]
+            fila.update({COMPONENTES[k]: (round(100 * v, 1) if v is not None else None) for k, v in pts.items()})
+            fila["Índice de efectividad"] = round(100 * sum(validos) / len(validos), 1)
+            c_vals = list((p.get("C") or {}).values())
+            f_vals = list((p.get("F") or {}).values())
+            f2_vals = list((p.get("F2") or {}).values())
+            fila.update({"Integrantes del equipo": len(p.get("B") or []),
+                         "Evidencias escritas (C)": sum(v[2] > 0 for v in c_vals),
+                         "Palabras promedio por evidencia escrita": (round(sum(v[2] for v in c_vals) /
+                                                                     max(1, sum(v[2] > 0 for v in c_vals)), 1)),
+                         "Brechas en F.1": len(f_vals),
+                         "Causas escritas (F.1)": sum(v[3] > 0 for v in f_vals),
+                         "Acciones escritas (F.1)": sum(v[4] > 0 for v in f_vals),
+                         "Buenas prácticas en F.2": len(f2_vals),
+                         "Prácticas escritas (F.2)": sum(v[1] > 0 for v in f2_vals),
+                         "«Cómo se sostiene» escrito (F.2)": sum(v[2] > 0 for v in f2_vals)})
+            base = {"Código CE": cod, "Centro escolar": fila["Centro escolar"]}
+            a = p.get("A") or {}
+            for campo in CAMPOS_A:
+                a_l.append({**base, "Campo": campo, "Lleno": a.get(campo, 0)})
+            for i, (n, cg, e, cargo) in enumerate(p.get("B") or [], start=1):
+                b_l.append({**base, "Integrante": i, "Nombre": n, "Cargo": cg, "Categorías a cargo": e,
+                            "Cargo escrito": cargo, "Fila completa": int(n + cg + e == 3)})
+            for sc, (estado, req, llenos) in (p.get("M") or {}).items():
+                m_l.append({**base, "Subcategoría": sc, "Estado del dato": estado or "Sin elegir",
+                            "Valores de entrada": req, "Valores llenos": llenos,
+                            "Completa": int(bool(estado) and (estado != "Con dato" or llenos >= req))})
+            for sc, (nivel, res, pal, prio) in (p.get("C") or {}).items():
+                c_l.append({**base, "Subcategoría": sc,
+                            "Nivel": "N/A" if es_na(nivel) else (str(int(nivel)) if es_numero(nivel) else "Sin nivel"),
+                            "Resultado": res if es_numero(res) else None, "Palabras de la evidencia": pal,
+                            "Prioridad en el plan": prio if prio in ("Sí", "No") else ("Vacía" if not prio else prio)})
+            for sc, (nivel, res, prio, p_causa, p_acc) in (p.get("F") or {}).items():
+                f_l.append({**base, "Subcategoría": sc, "Nivel": str(int(nivel)) if es_numero(nivel) else str(nivel),
+                            "Resultado": res if es_numero(res) else None, "Prioridad": prio or "Vacía",
+                            "Palabras de la causa": p_causa, "Palabras de las acciones": p_acc})
+            for sc, (nivel, p_prac, p_sost) in (p.get("F2") or {}).items():
+                f2_l.append({**base, "Subcategoría": sc, "Nivel": str(int(nivel)) if es_numero(nivel) else str(nivel),
+                             "Palabras de la práctica": p_prac, "Palabras de «cómo se sostiene»": p_sost})
+        else:
+            fila["Índice de efectividad"] = None
+        fila["Nivel de llenado"] = nivel_llenado(fila["Índice de efectividad"])
+        fila["Datos de métricas consistentes (revisión inicial, %)"] = consistencia.get(cod)
+        filas.append(fila)
+    columnas = (["Código CE", "Centro escolar", "Día de visita", "Pareja", "Líderes de calidad", "Departamento",
+                 "Distrito", "Origen del archivo", "Fecha", "Registrado por", "Archivo"] + list(COMPONENTES.values())
+                + ["Índice de efectividad", "Nivel de llenado", "Datos de métricas consistentes (revisión inicial, %)",
+                   "Integrantes del equipo", "Evidencias escritas (C)", "Palabras promedio por evidencia escrita",
+                   "Brechas en F.1", "Causas escritas (F.1)", "Acciones escritas (F.1)", "Buenas prácticas en F.2",
+                   "Prácticas escritas (F.2)", "«Cómo se sostiene» escrito (F.2)"])
+    ce = pd.DataFrame(filas).reindex(columns=columnas)
+    for col in columnas[11:]:                    # columnas numéricas (vacías = NaN), aunque ningún CE tenga archivo
+        if col != "Nivel de llenado":
+            ce[col] = pd.to_numeric(ce[col], errors="coerce")
+    largas = [pd.DataFrame(x) for x in (a_l, b_l, m_l, c_l, f_l, f2_l)]
+    return (ce, *largas)
+
+def consistencia_inicial():
+    """({código: % de indicadores correctos}, {indicador: % de CE correctos}) de la PRIMERA revisión inicial
+    registrada de cada CE (igual que los perfiles de llenado: la entrega original)."""
+    try:
+        reg = leer_registro()
+    except Exception:
+        return {}, pd.DataFrame()
+    ini = reg[reg["tipo_revision"] == "Inicial"] if len(reg) else reg
+    if ini.empty:
+        return {}, pd.DataFrame()
+    primeros = ini.groupby("codigo_ce")["registro_id"].min()      # registro_id termina en fecha y hora
+    ini = ini[ini["registro_id"].isin(primeros.values)]
+    por_ce = (ini.assign(ok=ini["estado"] == "Correcto").groupby("codigo_ce")["ok"].mean() * 100).round(1)
+    por_ind = (ini.assign(ok=ini["estado"] == "Correcto").groupby("indicador")
+               .agg(CE=("codigo_ce", "nunique"), pct=("ok", "mean")).reset_index())
+    por_ind["% de CE con datos consistentes"] = (por_ind.pop("pct") * 100).round(1)
+    return por_ce.to_dict(), por_ind.rename(columns={"indicador": "Subcategoría", "CE": "CE revisados"})
+
+def resumen_lideres(ce):
+    """Una fila por líder de calidad con los CE que apoyó y el índice de efectividad de esos CE."""
+    filas = []
+    for _, x in ce.iterrows():
+        for lider in [l.strip() for l in str(x["Líderes de calidad"] or "").split("/") if l.strip()]:
+            filas.append({"Líder de calidad": lider, "Pareja": x["Pareja"], "Código CE": x["Código CE"],
+                          "Índice": x["Índice de efectividad"],
+                          **{k: x[k] for k in COMPONENTES.values()}})
+    if not filas:
+        return pd.DataFrame(), pd.DataFrame()
+    t = pd.DataFrame(filas)
+    def agregar(g):
+        con = g["Índice"].dropna()
+        return pd.Series({"Pareja": " / ".join(sorted(set(g["Pareja"]))), "CE asignados": len(g),
+                          "CE con archivo": len(con), "% de CE con archivo": round(100 * len(con) / len(g), 1),
+                          "Índice promedio (CE con archivo)": round(con.mean(), 1) if len(con) else None,
+                          "Índice promedio (asignados; sin archivo = 0)": round(g["Índice"].fillna(0).mean(), 1),
+                          "Índice mínimo": round(con.min(), 1) if len(con) else None,
+                          "Índice máximo": round(con.max(), 1) if len(con) else None,
+                          "CE completos (≥ 90)": int((con >= 90).sum()),
+                          **{f"{k} (promedio)": round(g[k].dropna().mean(), 1) if g[k].notna().any() else None
+                             for k in COMPONENTES.values()}})
+    lideres = pd.DataFrame([{"Líder de calidad": n, **agregar(g)} for n, g in t.groupby("Líder de calidad")])
+    for col in lideres.columns[2:]:
+        lideres[col] = pd.to_numeric(lideres[col], errors="coerce")
+    lideres = lideres.sort_values(["Índice promedio (asignados; sin archivo = 0)", "Líder de calidad"],
+                                  ascending=[False, True])
+    return lideres, t
+
+def promedio_escritas(df, col):
+    """Palabras promedio de las celdas con texto de una columna (None si ninguna tiene texto)."""
+    if not len(df) or not (df[col] > 0).any():
+        return None
+    return round(df.loc[df[col] > 0, col].mean(), 1)
+
+def resumen_subcategorias(m_l, c_l, f_l, f2_l, por_ind_consistencia):
+    """Una fila por subcategoría con lo principal de Datos de métricas, C Matriz y F Análisis (F.1 y F.2)."""
+    subs = sorted(set(c_l.get("Subcategoría", [])) | set(m_l.get("Subcategoría", [])), key=orden_indicador)
+    filas = []
+    for sc in subs:
+        m = m_l[m_l["Subcategoría"] == sc] if len(m_l) else m_l
+        c = c_l[c_l["Subcategoría"] == sc] if len(c_l) else c_l
+        f = f_l[f_l["Subcategoría"] == sc] if len(f_l) else f_l
+        f2 = f2_l[f2_l["Subcategoría"] == sc] if len(f2_l) else f2_l
+        cv = c[c["Nivel"] != "N/A"] if len(c) else c
+        pal = c["Palabras de la evidencia"] if len(c) else pd.Series(dtype=float)
+        filas.append({"Subcategoría": sc,
+                      "Métricas: % con estado «Con dato»": round(100 * (m["Estado del dato"] == "Con dato").mean(), 1) if len(m) else None,
+                      "Métricas: % completas": round(100 * m["Completa"].mean(), 1) if len(m) else None,
+                      "C: nivel promedio (sin N/A)": round(pd.to_numeric(cv["Nivel"], errors="coerce").mean(), 2) if len(cv) else None,
+                      "C: % en nivel 1–2": round(100 * cv["Nivel"].isin(["1", "2"]).mean(), 1) if len(cv) else None,
+                      "C: resultado promedio": round(c["Resultado"].dropna().mean(), 3) if len(c) and c["Resultado"].notna().any() else None,
+                      "C: % evidencia vacía": round(100 * (pal == 0).mean(), 1) if len(pal) else None,
+                      "C: palabras promedio (evidencias escritas)": round(pal[pal > 0].mean(), 1) if (pal > 0).any() else 0,
+                      "C: palabras mediana (escritas)": float(pal[pal > 0].median()) if (pal > 0).any() else 0,
+                      "C: palabras máximo": int(pal.max()) if len(pal) else 0,
+                      "C: % prioridad vacía": round(100 * (cv["Prioridad en el plan"] == "Vacía").mean(), 1) if len(cv) else None,
+                      "C: % prioridad «Sí»": round(100 * (cv["Prioridad en el plan"] == "Sí").mean(), 1) if len(cv) else None,
+                      "F.1: CE con esta brecha": len(f),
+                      "F.1: % causa vacía": round(100 * (f["Palabras de la causa"] == 0).mean(), 1) if len(f) else None,
+                      "F.1: palabras promedio causa (escritas)": round(f.loc[f["Palabras de la causa"] > 0, "Palabras de la causa"].mean(), 1) if len(f) and (f["Palabras de la causa"] > 0).any() else None,
+                      "F.1: % acciones vacías": round(100 * (f["Palabras de las acciones"] == 0).mean(), 1) if len(f) else None,
+                      "F.1: palabras promedio acciones (escritas)": round(f.loc[f["Palabras de las acciones"] > 0, "Palabras de las acciones"].mean(), 1) if len(f) and (f["Palabras de las acciones"] > 0).any() else None,
+                      "F.2: CE con esta buena práctica": len(f2),
+                      "F.2: % práctica vacía": round(100 * (f2["Palabras de la práctica"] == 0).mean(), 1) if len(f2) else None,
+                      "F.2: palabras promedio práctica (escritas)": promedio_escritas(f2, "Palabras de la práctica"),
+                      "F.2: % «cómo se sostiene» vacío": round(100 * (f2["Palabras de «cómo se sostiene»"] == 0).mean(), 1) if len(f2) else None,
+                      "F.2: palabras promedio «cómo se sostiene» (escritas)": promedio_escritas(f2, "Palabras de «cómo se sostiene»")})
+    t = pd.DataFrame(filas)
+    if len(por_ind_consistencia) and len(t):
+        t = t.merge(por_ind_consistencia[["Subcategoría", "% de CE con datos consistentes"]], on="Subcategoría",
+                    how="left").rename(columns={"% de CE con datos consistentes":
+                                                "Métricas: % de CE consistentes (revisión inicial)"})
+    return t
+
+def excel_analisis(hojas):
+    """Libro Excel con una hoja por tabla del análisis (encabezados en azul, anchos legibles)."""
+    from openpyxl.styles import Font, PatternFill, Alignment
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as w:
+        for nombre, df in hojas.items():
+            if df is not None and len(df):
+                df.to_excel(w, sheet_name=nombre[:31], index=False)
+        if not w.book.worksheets:
+            pd.DataFrame({"Sin datos": []}).to_excel(w, sheet_name="Sin datos", index=False)
+        for ws in w.book.worksheets:
+            for c in ws[1]:
+                c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F4E79")
+                c.alignment = Alignment(wrap_text=True, vertical="top")
+            for col in ws.columns:
+                largo = max((len(str(c.value)) for c in list(col)[:200] if c.value is not None), default=8)
+                ws.column_dimensions[col[0].column_letter].width = min(45, max(9, largo + 2))
+            ws.freeze_panes = "C2"
+    return buf.getvalue()
+
+def barra_porcentaje(alt, df, x, y, titulo_x, orden=None, color="#2E75B6", alto_fila=24, tooltip=None):
+    """Barras horizontales 0–100 % con la etiqueta del valor."""
+    base = alt.Chart(df).encode(
+        y=alt.Y(f"{y}:N", sort=orden or "-x", title=None, axis=alt.Axis(labelLimit=280)),
+        x=alt.X(f"{x}:Q", title=titulo_x, scale=alt.Scale(domain=[0, 100])),
+        tooltip=tooltip or [y, alt.Tooltip(f"{x}:Q", format=".1f")])
+    graf = base.mark_bar(color=color) + base.mark_text(align="left", dx=3, fontSize=11).encode(
+        text=alt.Text(f"{x}:Q", format=".0f"))
+    return graf.properties(height=alto_fila * max(1, df[y].nunique()),
+                           autosize=alt.AutoSizeParams(type="fit-x", contains="padding"))
+
+def barras_apiladas(alt, df, y, color, colores, orden_y, titulo, alto_fila=22):
+    """Barras 100 % apiladas por subcategoría (p. ej., niveles o estados), con conteo en el tooltip."""
+    d = df.groupby([y, color]).size().reset_index(name="CE")
+    d["orden"] = d[color].map({k: i for i, k in enumerate(colores)}).fillna(len(colores))
+    return alt.Chart(d).mark_bar().encode(
+        y=alt.Y(f"{y}:N", sort=orden_y, title=None),
+        x=alt.X("CE:Q", stack="normalize", title=titulo, axis=alt.Axis(format="%")),
+        color=alt.Color(f"{color}:N", title=None, legend=alt.Legend(orient="bottom"),
+                        scale=alt.Scale(domain=list(colores), range=list(colores.values()))),
+        order=alt.Order("orden:Q"), tooltip=[y, color, "CE"]
+    ).properties(height=alto_fila * max(1, d[y].nunique()),
+                 autosize=alt.AutoSizeParams(type="fit-x", contains="padding"))
+
+def caja_palabras(alt, df, y, x, orden_y, titulo, alto_fila=22):
+    """Diagrama de caja de las palabras escritas (solo celdas con texto) por subcategoría."""
+    d = df[df[x] > 0]
+    if d.empty:
+        return None
+    return alt.Chart(d).mark_boxplot(extent="min-max", color="#2E75B6", size=12).encode(
+        y=alt.Y(f"{y}:N", sort=orden_y, title=None), x=alt.X(f"{x}:Q", title=titulo)
+    ).properties(height=alto_fila * max(1, d[y].nunique()),
+                 autosize=alt.AutoSizeParams(type="fit-x", contains="padding"))
+
+def graficos_textos(alt, df, columnas, orden_y, nombre_filas, g1, g2):
+    """Dos gráficos para columnas de texto por subcategoría: % de celdas vacías (g1) y palabras escritas (g2).
+    columnas = {columna de palabras: nombre que se muestra}; nombre_filas = «brechas» o «buenas prácticas»."""
+    largo = df.melt(id_vars=["Código CE", "Subcategoría"], value_vars=list(columnas), var_name="Columna",
+                    value_name="Palabras")
+    largo["Columna"] = largo["Columna"].map(columnas)
+    orden_col = list(columnas.values())                 # colores y leyenda en el orden de las columnas de la hoja
+    nombres = " y ".join(orden_col)
+    vac = (largo.assign(v=largo["Palabras"] == 0).groupby(["Subcategoría", "Columna"])["v"].mean() * 100
+           ).reset_index(name="% vacías")
+    g1.markdown(f"**{nombres}: celdas vacías** (% de las {nombre_filas})")
+    g1.altair_chart(alt.Chart(vac).mark_bar().encode(
+        y=alt.Y("Subcategoría:N", sort=orden_y, title=None), yOffset=alt.YOffset("Columna:N", sort=orden_col),
+        x=alt.X("% vacías:Q", scale=alt.Scale(domain=[0, 100]), title=f"% de {nombre_filas} con la celda vacía"),
+        color=alt.Color("Columna:N", title=None, legend=alt.Legend(orient="bottom", labelLimit=260),
+                        scale=alt.Scale(domain=orden_col, range=["#B42318", "#ED7D31"])),
+        tooltip=["Subcategoría", "Columna", alt.Tooltip("% vacías:Q", format=".1f")]).properties(
+            height=30 * max(1, vac["Subcategoría"].nunique()),
+            autosize=alt.AutoSizeParams(type="fit-x", contains="padding")), use_container_width=True)
+    g2.markdown(f"**{nombres}: palabras escritas** (solo celdas con texto)")
+    d = largo[largo["Palabras"] > 0]
+    if d.empty:
+        g2.caption("Ningún CE escribió en estas celdas.")
+        return
+    g2.altair_chart(alt.Chart(d).mark_boxplot(extent="min-max", size=10).encode(
+        y=alt.Y("Subcategoría:N", sort=orden_y, title=None), yOffset=alt.YOffset("Columna:N", sort=orden_col),
+        x=alt.X("Palabras:Q", title="Palabras por celda"),
+        color=alt.Color("Columna:N", title=None, legend=alt.Legend(orient="bottom", labelLimit=260),
+                        scale=alt.Scale(domain=orden_col, range=["#1F4E79", "#9DC3E6"]))).properties(
+            height=30 * max(1, d["Subcategoría"].nunique()),
+            autosize=alt.AutoSizeParams(type="fit-x", contains="padding")), use_container_width=True)
+
+def mostrar_analisis_exhaustivo():
+    import altair as alt
+    alt.data_transformers.disable_max_rows()
+    st.markdown(f"<div class='paso'><b>{TITULO_ANALISIS}</b>Revisión del nivel de llenado de los archivos de "
+                "autoevaluación (hojas A-B Datos, Datos de métricas, C Matriz y F Análisis) de los Centros Escolares "
+                "de la muestra, el índice de efectividad de cada CE y el desempeño de los líderes de calidad que "
+                "apoyaron el llenado.</div>", unsafe_allow_html=True)
+
+    # Fuentes ------------------------------------------------------------------------------------------
+    perfiles, aviso_registro = {}, ""
+    if registro_configurado():
+        try:
+            perfiles = perfiles_del_registro(leer_completitud())
+        except Exception as e:
+            aviso_registro = (f"No se pudieron leer los perfiles guardados por la página ({e}) Si el mensaje habla de "
+                              "encabezados o de la pestaña «registro», actualice el código del Apps Script "
+                              "(registro_supervision_apps_script.gs) y publique una nueva versión.")
+    else:
+        aviso_registro = "El registro aún no está configurado en los Secrets: solo se analizan los archivos subidos aquí."
+    with st.expander("Fuentes de datos y archivos adicionales", expanded=not perfiles):
+        st.caption("Se analiza la PRIMERA carga de cada CE marcada como «Inicial» en «Revisión del CE» (las cargas "
+                   "posteriores y las «Corregida» no la reemplazan). "
+                   "Cada autoevaluación que se carga en «Revisión del CE» guarda automáticamente su perfil de llenado "
+                   "(no el archivo). Aquí también puede subir archivos de autoevaluación (.xlsx) o un .zip con varios, "
+                   "para analizarlos sin que pasen por la revisión; no se guardan. Si un CE está en ambos, se usa el "
+                   "archivo subido aquí.")
+        subidos = st.file_uploader("Archivos de autoevaluación (.xlsx o .zip)", type=["xlsx", "xlsm", "zip"],
+                                   accept_multiple_files=True, key="analisis_archivos")
+        prog_subida = st.file_uploader("Programación de visitas (página .html), solo si quiere usar una versión más "
+                                       "reciente", type=["html", "htm"], key="analisis_programacion")
+        if prog_subida:
+            st.session_state["_programacion_subida"] = (prog_subida.getvalue(), prog_subida.name)
+    if aviso_registro:
+        st.caption(aviso_registro)
+    if subidos:
+        extra, errores = perfiles_subidos(subidos)
+        perfiles.update(extra)
+        if errores:
+            with st.expander(f"Archivos que no se pudieron leer ({len(errores)})"):
+                st.write("\n".join(f"- {e}" for e in errores))
+    try:
+        programacion, origen_prog = obtener_programacion()
+    except Exception as e:
+        programacion, origen_prog = [], ""
+        st.warning(f"No se pudo leer la programación de visitas: {e}")
+    if not programacion:
+        st.caption("No se encontró la programación de visitas (líderes por CE): se analizan solo los CE con archivo. "
+                   "Súbala en «Fuentes de datos y archivos adicionales».")
+    if not perfiles and not programacion:
+        st.info("Aún no hay autoevaluaciones para analizar.")
+        return
+    consistencia, por_ind_cons = consistencia_inicial()
+    ce, a_l, b_l, m_l, c_l, f_l, f2_l = tablas_analisis(perfiles, programacion, consistencia)
+
+    # Filtros --------------------------------------------------------------------------------------------
+    f1, f2 = st.columns(2)
+    dias = f1.multiselect("Día de visita", [d for d in DIAS_VISITA if d in set(ce["Día de visita"])],
+                          placeholder="Todos los días", key="analisis_dias")
+    lideres_todos = sorted({l.strip() for v in ce["Líderes de calidad"].dropna() for l in str(v).split("/") if l.strip()})
+    lider = f2.multiselect("Líder de calidad", lideres_todos, placeholder="Todos los líderes", key="analisis_lideres")
+    if dias:
+        ce = ce[ce["Día de visita"].isin(dias)]
+    if lider:
+        ce = ce[ce["Líderes de calidad"].fillna("").apply(lambda v: any(l in v for l in lider))]
+    codigos = set(ce["Código CE"])
+    a_l, b_l, m_l, c_l, f_l, f2_l = [t[t["Código CE"].isin(codigos)] if len(t) else t
+                                     for t in (a_l, b_l, m_l, c_l, f_l, f2_l)]
+    con = ce[ce["Índice de efectividad"].notna()]
+    orden_sub = sorted(set(c_l.get("Subcategoría", [])) | set(m_l.get("Subcategoría", [])), key=orden_indicador)
+
+    # 1) Panorama general ----------------------------------------------------------------------------
+    st.markdown("<div class='interes-titulo'>1. Panorama general</div>", unsafe_allow_html=True)
+    k = st.columns(5)
+    k[0].metric("CE en la muestra", len(ce), help=f"Programación de visitas: {origen_prog or 'no disponible'}.")
+    k[1].metric("CE con archivo analizado", len(con),
+                f"{100 * len(con) / len(ce):.0f} %" if len(ce) else None, delta_color="off")
+    k[2].metric("Índice de efectividad promedio", f"{con['Índice de efectividad'].mean():.1f}" if len(con) else "—")
+    k[3].metric("Mediana del índice", f"{con['Índice de efectividad'].median():.1f}" if len(con) else "—")
+    k[4].metric("CE completos (≥ 90)", int((con["Índice de efectividad"] >= 90).sum()))
+    st.caption("Índice de efectividad (0–100) = promedio del llenado de los campos requeridos en cada parte del "
+               "archivo: A. Datos generales, B. Equipo, Datos de métricas, C Matriz, F.1 Brechas priorizadas y F.2 "
+               "Buenas prácticas (F.1 y F.2 no cuentan si el CE no tiene filas en esa tabla). Campos requeridos: A, todos menos Subdirector(a) y el índice del año anterior solo "
+               "si no es la primera autoevaluación; B, nombre, cargo y categorías de cada integrante; Métricas, estado "
+               "del dato y, si es «Con dato», todos los valores de entrada; C, evidencia y prioridad de cada "
+               "subcategoría valorada (sin N/A); F.1, causa principal y posibles acciones de cada brecha; F.2, "
+               "práctica que explica el resultado y cómo se sostiene sin acompañamiento de cada subcategoría en nivel 4.")
+    if len(con):
+        g1, g2 = st.columns(2)
+        prom = pd.DataFrame({"Hoja": list(COMPONENTES.values()),
+                             "Llenado promedio (%)": [con[v].dropna().mean() if con[v].notna().any() else 0
+                                                      for v in COMPONENTES.values()]})
+        g1.markdown("**Llenado promedio por hoja**")
+        g1.altair_chart(barra_porcentaje(alt, prom, "Llenado promedio (%)", "Hoja", "% de campos requeridos llenos",
+                                         orden=list(COMPONENTES.values()), alto_fila=34), use_container_width=True)
+        dist = ce.groupby("Nivel de llenado").size().reindex(list(NIVELES_LLENADO), fill_value=0).reset_index(name="CE")
+        g2.markdown("**CE por nivel de llenado**")
+        g2.altair_chart(alt.Chart(dist).mark_bar().encode(
+            x=alt.X("Nivel de llenado:N", sort=list(NIVELES_LLENADO), title=None,      # «Completo» y «(90–100)» en 2 líneas
+                  axis=alt.Axis(labelAngle=0, labelLimit=130, labelExpr="split(replace(datum.label, ' (', '|('), '|')")),
+            y=alt.Y("CE:Q", title="Centros Escolares"),
+            color=alt.Color("Nivel de llenado:N", legend=None,
+                            scale=alt.Scale(domain=list(NIVELES_LLENADO), range=list(NIVELES_LLENADO.values()))),
+            tooltip=["Nivel de llenado", "CE"]).properties(height=240), use_container_width=True)
+        st.altair_chart(alt.Chart(con).mark_bar(color="#2E75B6").encode(
+            x=alt.X("Índice de efectividad:Q", bin=alt.Bin(extent=[0, 100], step=10), title="Índice de efectividad"),
+            y=alt.Y("count():Q", title="Centros Escolares"), tooltip=[alt.Tooltip("count():Q", title="CE")]
+        ).properties(height=200, title="Distribución del índice de efectividad"), use_container_width=True)
+
+    if len(con):
+        # 2) A-B Datos ---------------------------------------------------------------------------------
+        st.markdown("<div class='interes-titulo'>2. A-B Datos</div>", unsafe_allow_html=True)
+        g1, g2 = st.columns(2)
+        pa = (a_l.groupby("Campo")["Lleno"].mean() * 100).reindex(CAMPOS_A).reset_index(name="% de CE con el campo lleno")
+        g1.markdown("**A. Datos generales del Centro Escolar** · % de CE con cada campo lleno")
+        g1.altair_chart(barra_porcentaje(alt, pa, "% de CE con el campo lleno", "Campo", "% de CE", orden=CAMPOS_A),
+                        use_container_width=True)
+        g1.caption("Subdirector(a) no cuenta en el índice (puede no existir); el índice global del año anterior solo "
+                   "cuenta si no es la primera autoevaluación del CE.")
+        g2.markdown("**B. Equipo que participa en la autoevaluación**")
+        tam = con["Integrantes del equipo"].fillna(0).astype(int).value_counts().sort_index().reset_index()
+        tam.columns = ["Integrantes", "CE"]
+        g2.altair_chart(alt.Chart(tam).mark_bar(color="#2E75B6").encode(
+            x=alt.X("Integrantes:O", title="Integrantes anotados", axis=alt.Axis(labelAngle=0)),
+            y=alt.Y("CE:Q", title="Centros Escolares"), tooltip=["Integrantes", "CE"]).properties(height=200),
+            use_container_width=True)
+        if len(b_l):
+            kb = g2.columns(3)
+            kb[0].metric("Integrantes promedio", f"{con['Integrantes del equipo'].mean():.1f}")
+            kb[1].metric("Filas completas", f"{100 * b_l['Fila completa'].mean():.0f} %",
+                         help="Integrantes con nombre, cargo y categorías a cargo.")
+            kb[2].metric("Sin «Categorías a cargo»", f"{100 * (b_l['Categorías a cargo'] == 0).mean():.0f} %")
+            cargos = (b_l["Cargo escrito"].replace("", "(sin cargo)").str.upper().str.strip().value_counts()
+                      .head(10).reset_index())
+            cargos.columns = ["Cargo escrito", "Integrantes"]
+            g2.dataframe(cargos, hide_index=True, use_container_width=True)
+        else:
+            g2.caption("Ningún CE anotó integrantes en el cuadro B.")
+
+        # 3) Datos de métricas -----------------------------------------------------------------------------
+        st.markdown("<div class='interes-titulo'>3. Datos de métricas</div>", unsafe_allow_html=True)
+        g1, g2 = st.columns(2)
+        if len(m_l):
+            g1.markdown("**Estado del dato elegido por subcategoría**")
+            g1.altair_chart(barras_apiladas(alt, m_l, "Subcategoría", "Estado del dato", COLORES_ESTADO_M, orden_sub,
+                                            "% de CE"), use_container_width=True)
+            pm = (m_l.groupby("Subcategoría")["Completa"].mean() * 100).reset_index(name="% de CE con la métrica completa")
+            g2.markdown("**Métricas completas** (estado elegido y, con dato, todos los valores de entrada)")
+            g2.altair_chart(barra_porcentaje(alt, pm, "% de CE con la métrica completa", "Subcategoría", "% de CE",
+                                             orden=orden_sub, alto_fila=22), use_container_width=True)
+        if len(por_ind_cons):
+            pc = por_ind_cons[por_ind_cons["Subcategoría"].isin(orden_sub)] if orden_sub else por_ind_cons
+            st.markdown("**Consistencia con el archivo de Indicadores** (revisión inicial registrada en la página)")
+            st.altair_chart(barra_porcentaje(alt, pc, "% de CE con datos consistentes", "Subcategoría", "% de CE revisados",
+                                             orden=sorted(pc["Subcategoría"], key=orden_indicador), alto_fila=22,
+                                             color="#548235", tooltip=["Subcategoría", "CE revisados",
+                                                                       alt.Tooltip("% de CE con datos consistentes:Q", format=".1f")]),
+                            use_container_width=True)
+        else:
+            st.caption("La consistencia de los datos de métricas aparece cuando hay revisiones iniciales registradas "
+                       "(pestaña «Registro de revisiones»).")
+
+        # 4) C Matriz ------------------------------------------------------------------------------------
+        st.markdown("<div class='interes-titulo'>4. C Matriz de valoración por subcategoría</div>", unsafe_allow_html=True)
+        if len(c_l):
+            g1, g2 = st.columns(2)
+            g1.markdown("**Nivel del CE (automático) por subcategoría**")
+            g1.altair_chart(barras_apiladas(alt, c_l, "Subcategoría", "Nivel", COLORES_NIVEL_C, orden_sub, "% de CE"),
+                            use_container_width=True)
+            g2.markdown("**Prioridad en el plan (líder de calidad y Director)**")
+            g2.altair_chart(barras_apiladas(alt, c_l[c_l["Nivel"] != "N/A"], "Subcategoría", "Prioridad en el plan",
+                                            COLORES_PRIORIDAD, orden_sub, "% de CE (sin N/A)"), use_container_width=True)
+            g1, g2 = st.columns(2)
+            ev = (c_l.assign(vacia=c_l["Palabras de la evidencia"] == 0).groupby("Subcategoría")["vacia"].mean() * 100
+                  ).reset_index(name="% de CE con la evidencia vacía")
+            g1.markdown("**Evidencia y razón del nivel: celdas vacías**")
+            g1.altair_chart(barra_porcentaje(alt, ev, "% de CE con la evidencia vacía", "Subcategoría", "% de CE",
+                                             orden=orden_sub, alto_fila=22, color="#B42318"), use_container_width=True)
+            g2.markdown("**Evidencia y razón del nivel: palabras escritas** (solo celdas con texto)")
+            caja = caja_palabras(alt, c_l, "Subcategoría", "Palabras de la evidencia", orden_sub, "Palabras por celda")
+            if caja is None:
+                g2.caption("Ningún CE escribió evidencias.")
+            else:
+                g2.altair_chart(caja, use_container_width=True)
+        else:
+            st.caption("No hay datos de la hoja C Matriz.")
+
+        # 5) F Análisis ----------------------------------------------------------------------------------
+        st.markdown("<div class='interes-titulo'>5. F. Análisis de resultados</div>", unsafe_allow_html=True)
+        st.markdown("**F.1 Brechas priorizadas** (subcategorías en nivel 1 y luego 2)")
+        if len(f_l):
+            g1, g2 = st.columns(2)
+            g1.markdown("**Brechas por subcategoría y nivel**")
+            nf = f_l.groupby(["Subcategoría", "Nivel"]).size().reset_index(name="CE")
+            g1.altair_chart(alt.Chart(nf).mark_bar().encode(
+                y=alt.Y("Subcategoría:N", sort=orden_sub, title=None),
+                x=alt.X("CE:Q", title="CE con la brecha", axis=alt.Axis(tickMinStep=1, format="d")),
+                color=alt.Color("Nivel:N", title="Nivel", legend=alt.Legend(orient="bottom"),
+                                scale=alt.Scale(domain=["1", "2"], range=["#B42318", "#F4B183"])),
+                tooltip=["Subcategoría", "Nivel", "CE"]).properties(
+                    height=22 * max(1, nf["Subcategoría"].nunique()),
+                    autosize=alt.AutoSizeParams(type="fit-x", contains="padding")), use_container_width=True)
+            g2.markdown("**Resultado obtenido en las brechas** (cada punto es un CE)")
+            g2.altair_chart(alt.Chart(f_l.dropna(subset=["Resultado"])).mark_circle(size=50, opacity=0.6).encode(
+                y=alt.Y("Subcategoría:N", sort=orden_sub, title=None),
+                x=alt.X("Resultado:Q", title="Resultado obtenido", axis=alt.Axis(format="%")),
+                color=alt.Color("Nivel:N", legend=None, scale=alt.Scale(domain=["1", "2"], range=["#B42318", "#F4B183"])),
+                tooltip=["Centro escolar", "Subcategoría", "Nivel", alt.Tooltip("Resultado:Q", format=".1%")]
+            ).properties(height=22 * max(1, f_l["Subcategoría"].nunique()),
+                         autosize=alt.AutoSizeParams(type="fit-x", contains="padding")), use_container_width=True)
+            g1, g2 = st.columns(2)
+            graficos_textos(alt, f_l, {"Palabras de la causa": "Causa principal identificada",
+                                       "Palabras de las acciones": "Posibles acciones"}, orden_sub, "brechas", g1, g2)
+        else:
+            st.caption("No hay brechas en la tabla F.1 de los archivos analizados (o los archivos no tienen los "
+                       "resultados calculados: deben guardarse desde Excel o Google Sheets).")
+        st.markdown("**F.2 Buenas prácticas para documentar y transferir** (subcategorías en nivel 4)")
+        if len(f2_l):
+            g1, g2 = st.columns(2)
+            n2 = f2_l.groupby("Subcategoría").size().reset_index(name="CE")
+            g1.markdown("**CE con buena práctica por subcategoría**")
+            g1.altair_chart(alt.Chart(n2).mark_bar(color="#375623").encode(
+                y=alt.Y("Subcategoría:N", sort=orden_sub, title=None),
+                x=alt.X("CE:Q", title="CE con la subcategoría en nivel 4", axis=alt.Axis(tickMinStep=1, format="d")),
+                tooltip=["Subcategoría", "CE"]).properties(
+                    height=22 * max(1, n2["Subcategoría"].nunique()),
+                    autosize=alt.AutoSizeParams(type="fit-x", contains="padding")), use_container_width=True)
+            k2 = g2.columns(3)
+            k2[0].metric("Buenas prácticas listadas", len(f2_l), help="Filas de F.2 en todos los CE analizados.")
+            k2[1].metric("Con práctica escrita", f"{100 * (f2_l['Palabras de la práctica'] > 0).mean():.0f} %")
+            k2[2].metric("Con «cómo se sostiene»", f"{100 * (f2_l['Palabras de «cómo se sostiene»'] > 0).mean():.0f} %")
+            por_ce2 = f2_l.groupby("Código CE").size()
+            g2.caption(f"{len(por_ce2)} CE tienen al menos una subcategoría en nivel 4 (promedio "
+                       f"{por_ce2.mean():.1f} por CE).")
+            g1, g2 = st.columns(2)
+            graficos_textos(alt, f2_l, {"Palabras de la práctica": "Práctica que explica el resultado",
+                                        "Palabras de «cómo se sostiene»": "Cómo se sostiene sin acompañamiento"},
+                            orden_sub, "buenas prácticas", g1, g2)
+        else:
+            st.caption("No hay subcategorías en nivel 4 en la tabla F.2 de los archivos analizados (o los archivos no "
+                       "tienen los resultados calculados).")
+        sub = resumen_subcategorias(m_l, c_l, f_l, f2_l, por_ind_cons)
+        with st.expander("Estadística por subcategoría (tabla)"):
+            st.dataframe(sub, hide_index=True, use_container_width=True)
+
+    # 6) Índice de efectividad por CE ------------------------------------------------------------------
+    st.markdown("<div class='interes-titulo'>6. Índice de efectividad por Centro Escolar</div>", unsafe_allow_html=True)
+    vista = ce.sort_values(["Índice de efectividad", "Código CE"], ascending=[False, True], na_position="last")
+    barra = st.column_config.ProgressColumn
+    st.dataframe(vista, hide_index=True, use_container_width=True, column_config={
+        "Índice de efectividad": barra("Índice de efectividad", min_value=0, max_value=100, format="%.1f"),
+        **{v: barra(v, min_value=0, max_value=100, format="%.0f") for v in COMPONENTES.values()}})
+
+    # 7) Líderes de calidad ----------------------------------------------------------------------------
+    st.markdown("<div class='interes-titulo'>7. Desempeño de los líderes de calidad (capacitadores)</div>",
+                unsafe_allow_html=True)
+    lideres, detalle_lider = resumen_lideres(ce)
+    if lideres.empty:
+        st.caption("Sin programación de visitas no se puede vincular a los líderes con los CE.")
+    else:
+        st.caption("Cada líder suma los CE que apoyó (si la visita fue en pareja, el CE cuenta para los dos). Barra = "
+                   "índice promedio de sus CE con archivo; punto = cada CE; entre paréntesis, cuántos de sus CE asignados "
+                   "tienen archivo.")
+        rotulo = {r["Líder de calidad"]: f"{r['Líder de calidad']} ({int(r['CE con archivo'])} de "
+                                         f"{int(r['CE asignados'])})" for _, r in lideres.iterrows()}
+        lid = lideres.assign(Líder=lideres["Líder de calidad"].map(rotulo))
+        orden_l = lid.sort_values("Índice promedio (CE con archivo)", ascending=False, na_position="last")["Líder"].tolist()
+        barras = alt.Chart(lid).mark_bar(color="#9DC3E6").encode(
+            y=alt.Y("Líder:N", sort=orden_l, title=None, axis=alt.Axis(labelLimit=320)),
+            x=alt.X("Índice promedio (CE con archivo):Q", title="Índice de efectividad", scale=alt.Scale(domain=[0, 100])),
+            tooltip=["Líder de calidad", "Pareja", "CE asignados", "CE con archivo",
+                     "Índice promedio (CE con archivo)", "Índice promedio (asignados; sin archivo = 0)"])
+        puntos = alt.Chart(detalle_lider.dropna(subset=["Índice"]).assign(
+            Líder=lambda t: t["Líder de calidad"].map(rotulo))).mark_circle(size=40, color="#1F4E79").encode(
+            y=alt.Y("Líder:N", sort=orden_l), x="Índice:Q",
+            tooltip=["Líder de calidad:N", "Código CE:N", alt.Tooltip("Índice:Q", format=".1f")])
+        st.altair_chart((barras + puntos).properties(
+            height=22 * len(orden_l), autosize=alt.AutoSizeParams(type="fit-x", contains="padding")),
+            use_container_width=True)
+        st.dataframe(lideres, hide_index=True, use_container_width=True, column_config={
+            "Índice promedio (CE con archivo)": barra("Índice promedio (CE con archivo)", min_value=0, max_value=100,
+                                                      format="%.1f"),
+            "% de CE con archivo": barra("% de CE con archivo", min_value=0, max_value=100, format="%.0f")})
+        parejas = (ce[ce["Pareja"].fillna("") != ""].groupby("Pareja")
+                   .agg(**{"Líderes de calidad": ("Líderes de calidad", lambda s: " · ".join(sorted(set(s)))),
+                           "CE asignados": ("Código CE", "count"), "CE con archivo": ("Índice de efectividad", "count"),
+                           "Índice promedio (CE con archivo)": ("Índice de efectividad", "mean")})
+                   .round(1).reset_index().sort_values("Índice promedio (CE con archivo)", ascending=False))
+        with st.expander("Resumen por pareja"):
+            st.dataframe(parejas, hide_index=True, use_container_width=True)
+    hojas = {"Índice por CE": vista, "Líderes de calidad": lideres,
+             "Por subcategoría": resumen_subcategorias(m_l, c_l, f_l, f2_l, por_ind_cons) if len(con) else None,
+             "A Datos generales": a_l, "B Equipo": b_l, "Datos de métricas": m_l, "C Matriz": c_l,
+             "F.1 Brechas priorizadas": f_l, "F.2 Buenas prácticas": f2_l}
+    st.download_button("Exportar análisis a Excel", excel_analisis(hojas),
+                       f"analisis_autoevaluacion_inicial_{dt.datetime.now(ZONA_HORARIA):%Y%m%d_%H%M}.xlsx",
+                       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                       icon=":material/download:", type="primary", key="analisis_excel")
+
+
 # =====================================================================
 # PARTE C · EJECUCIÓN
 # =====================================================================
@@ -2798,6 +3713,8 @@ def main():
     if auto:
         codigo_ok, nombre_ok = concordancia_autoevaluacion(libro, auto)
         mostrar_concordancia(libro, auto, nombre_auto, codigo_ok, nombre_ok)
+        if codigo_ok:                       # perfil de llenado para el análisis de Supervisión (B.7b)
+            guardar_perfil_una_vez(auto, nombre_auto)
     aviso = st.empty()                      # recordatorio de registrar la revisión (lo llena panel_registro)
     def comparar():                         # None = no hay autoevaluación del mismo CE
         return (comparar_autoevaluacion(libro, auto, consolidado, st.session_state.get("_resultado_horarios"))
