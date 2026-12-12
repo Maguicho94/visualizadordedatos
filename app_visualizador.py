@@ -3378,6 +3378,67 @@ def graficos_textos(alt, df, columnas, orden_y, nombre_filas, g1, g2):
             height=30 * max(1, d["Subcategoría"].nunique()),
             autosize=alt.AutoSizeParams(type="fit-x", contains="padding")), use_container_width=True)
 
+# Mapa de cuadrantes del índice: un cuadrante por nivel de llenado y una burbuja por CE.
+CUADRANTES = [("Completo (90–100)", 0, 1), ("Casi completo (70–89)", 1, 1),       # (nivel, columna, fila desde abajo)
+              ("Incompleto (50–69)", 0, 0), ("Muy incompleto (<50)", 1, 0)]
+TEXTO_CUADRANTE = {"Completo (90–100)": "#375623", "Casi completo (70–89)": "#548235",
+                   "Incompleto (50–69)": "#C55A11", "Muy incompleto (<50)": "#B42318"}
+ANCHO_CUADRANTE, ALTO_CUADRANTE = 520, 240          # px aproximados de cada cuadrante (para el tamaño de las burbujas)
+
+def grafico_cuadrantes(alt, gi):
+    """Cuadrícula 2 × 2 (Completo, Casi completo, Incompleto, Muy incompleto). En cada cuadrante, las burbujas de sus CE
+    se acomodan en filas, de mayor a menor índice; el área de la burbuja crece con el índice y se ajusta al espacio del
+    cuadrante (con pocos CE las burbujas son grandes y muestran el índice dentro)."""
+    import math
+    total, puntos, fondos = len(gi), [], []
+    for nivel, cx, cy in CUADRANTES:
+        g = gi[gi["Nivel de llenado"] == nivel].sort_values(["Índice de efectividad", "Código CE"],
+                                                            ascending=[False, True])
+        n = len(g)
+        fondos.append({"Nivel": nivel, "x0": cx, "x1": cx + 1, "y0": cy, "y1": cy + 1, "xt": cx + 0.03,
+                       "yt": cy + 0.93, "color": TEXTO_CUADRANTE[nivel], "Rótulo": f"{nivel} · {n} CE ({100 * n / total:.0f} %)" if total else nivel})
+        if not n:
+            continue
+        cols = max(1, math.ceil(math.sqrt(n * ANCHO_CUADRANTE / ALTO_CUADRANTE)))
+        filas = math.ceil(n / cols)
+        celda = min(ANCHO_CUADRANTE * 0.92 / cols, ALTO_CUADRANTE * 0.76 / filas)
+        diam_max = min(0.9 * celda, 60)              # px; tope para que una sola burbuja no ocupe el cuadrante
+        for i, (_, r) in enumerate(g.iterrows()):
+            fila, col = divmod(i, cols)
+            diam = diam_max * math.sqrt(0.3 + 0.7 * r["Índice de efectividad"] / 100)
+            puntos.append({"Código CE": r["Código CE"], "Centro escolar": r["Centro escolar"] or "",
+                           "Pareja": r["Pareja"] if isinstance(r["Pareja"], str) else "",
+                           "Líderes de calidad": r["Líderes de calidad"] if isinstance(r["Líderes de calidad"], str) else "",
+                           "Índice de efectividad": r["Índice de efectividad"], "Nivel de llenado": nivel, "area": diam ** 2,
+                           "Etiqueta": f"{r['Índice de efectividad']:.0f}" if diam >= 24 else "",
+                           "x": cx + 0.04 + 0.92 * (col + 0.5) / cols, "y": cy + 0.82 - 0.76 * (fila + 0.5) / filas})
+    niveles = [c[0] for c in CUADRANTES]
+    escala_x, escala_y = alt.Scale(domain=[0, 2], nice=False), alt.Scale(domain=[0, 2], nice=False)
+    fondo = alt.Chart(pd.DataFrame(fondos)).mark_rect(opacity=0.10, stroke="#8497B0", strokeWidth=1).encode(
+        x=alt.X("x0:Q", scale=escala_x, axis=None), x2="x1:Q", y=alt.Y("y0:Q", scale=escala_y, axis=None), y2="y1:Q",
+        color=alt.Color("Nivel:N", legend=None, scale=alt.Scale(domain=niveles, range=[NIVELES_LLENADO[n] for n in niveles])))
+    rotulos = alt.Chart(pd.DataFrame(fondos)).mark_text(align="left", baseline="top", fontSize=13, fontWeight="bold").encode(
+        x=alt.X("xt:Q", scale=escala_x), y=alt.Y("yt:Q", scale=escala_y), text="Rótulo:N",
+        color=alt.Color("color:N", legend=None, scale=None))
+    capas = [fondo, rotulos]
+    if puntos:
+        d = pd.DataFrame(puntos)
+        burbujas = alt.Chart(d).mark_circle(opacity=0.85, stroke="white", strokeWidth=1).encode(
+            x=alt.X("x:Q", scale=escala_x), y=alt.Y("y:Q", scale=escala_y),
+            size=alt.Size("area:Q", legend=None, scale=None),
+            color=alt.Color("Nivel de llenado:N", legend=None,
+                            scale=alt.Scale(domain=niveles, range=[NIVELES_LLENADO[n] for n in niveles])),
+            tooltip=["Código CE:N", "Centro escolar:N", "Pareja:N", "Líderes de calidad:N",
+                     alt.Tooltip("Índice de efectividad:Q", format=".1f"), "Nivel de llenado:N"])
+        capas.append(burbujas)
+        if d["Etiqueta"].ne("").any():               # burbujas grandes: el índice se lee dentro
+            capas.append(alt.Chart(d[d["Etiqueta"] != ""]).mark_text(fontSize=11, fontWeight="bold", color="#1E2A38"
+                                                                    ).encode(
+                x=alt.X("x:Q", scale=escala_x), y=alt.Y("y:Q", scale=escala_y), text="Etiqueta:N",
+                tooltip=["Código CE:N", "Centro escolar:N", alt.Tooltip("Índice de efectividad:Q", format=".1f")]))
+    return alt.layer(*capas).properties(height=2 * ALTO_CUADRANTE,
+                                        autosize=alt.AutoSizeParams(type="fit-x", contains="padding"))
+
 def mostrar_analisis_exhaustivo():
     import altair as alt
     alt.data_transformers.disable_max_rows()
@@ -3494,25 +3555,14 @@ def mostrar_analisis_exhaustivo():
     vista = ce.sort_values(["Índice de efectividad", "Código CE"], ascending=[False, True], na_position="last")
     gi = vista.dropna(subset=["Índice de efectividad"])
     if len(gi):
-        niveles = {k: v for k, v in NIVELES_LLENADO.items() if k != "Sin archivo"}
-        st.markdown("**Índice de efectividad de cada Centro Escolar** (de mayor a menor)")
-        barras_ce = alt.Chart(gi).mark_bar().encode(
-            x=alt.X("Código CE:N", sort=gi["Código CE"].tolist(), title="Centro Escolar (código)",
-                    axis=alt.Axis(labelAngle=-90, labelFontSize=8)),
-            y=alt.Y("Índice de efectividad:Q", scale=alt.Scale(domain=[0, 100]), title="Índice de efectividad"),
-            color=alt.Color("Nivel de llenado:N", title=None, legend=alt.Legend(orient="bottom"),
-                            scale=alt.Scale(domain=list(niveles), range=list(niveles.values()))),
-            tooltip=["Código CE:N", "Centro escolar:N", "Pareja:N", "Líderes de calidad:N",
-                     alt.Tooltip("Índice de efectividad:Q", format=".1f"), "Nivel de llenado:N"])
-        promedio = alt.Chart(pd.DataFrame({"Promedio": [gi["Índice de efectividad"].mean()]})).mark_rule(
-            color="#1F4E79", strokeDash=[5, 3], size=2).encode(
-            y="Promedio:Q", tooltip=[alt.Tooltip("Promedio:Q", format=".1f")])
-        st.altair_chart((barras_ce + promedio).properties(
-            height=320, autosize=alt.AutoSizeParams(type="fit-x", contains="padding")), use_container_width=True)
+        st.markdown("**Mapa de cuadrantes: nivel del índice de efectividad de cada Centro Escolar**")
+        st.altair_chart(grafico_cuadrantes(alt, gi), use_container_width=True)
         sin_arch = len(ce) - len(gi)
-        st.caption("Cada barra es un CE con archivo analizado; la línea punteada es el promedio "
-                   f"({gi['Índice de efectividad'].mean():.1f}). Pase el cursor sobre una barra para ver el nombre del CE y "
-                   "su pareja de líderes." + (f" {sin_arch} CE sin archivo no aparecen en el gráfico." if sin_arch else ""))
+        st.caption("Cada burbuja es un CE con archivo analizado, ubicada en el cuadrante de su nivel; dentro de cada cuadrante "
+                   "van de mayor a menor índice (de izquierda a derecha y de arriba abajo) y el tamaño de la burbuja crece con "
+                   f"el índice (en los cuadrantes con pocos CE las burbujas son más grandes y muestran el índice). Índice promedio: {gi['Índice de efectividad'].mean():.1f}. Pase el cursor sobre una burbuja "
+                   "para ver el nombre del CE y su pareja de líderes."
+                   + (f" {sin_arch} CE sin archivo no aparecen en el gráfico." if sin_arch else ""))
     barra = st.column_config.ProgressColumn
     st.dataframe(vista, hide_index=True, use_container_width=True, column_config={
         "Índice de efectividad": barra("Índice de efectividad", min_value=0, max_value=100, format="%.1f"),
