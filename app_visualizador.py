@@ -972,6 +972,9 @@ def aplicar_estilos():
 
       /* Selector de hoja para celular: oculto en pantallas grandes (allí está la lista lateral) */
       .st-key-nav_movil {{ display:none; }}
+      /* Tablas con descarga en Excel (tabla_xlsx): se oculta la descarga CSV de la barra de la tabla */
+      [class*="st-key-xlsx_"] [data-testid="stElementToolbarButton"]:has(button[aria-label="Download as CSV"]) {{
+        display:none; }}
 
       /* ---------- Tabletas y celulares ---------- */
       @media (max-width: 768px) {{
@@ -2955,6 +2958,11 @@ facilitadores y apoyos, p. ej. AC-01) capacitó a cada CE. Cada CE cuenta para t
 «Registro de revisiones» (vacío si el CE no se ha registrado).
 
 Los filtros de grupo de capacitación y de líder cambian todos los gráficos y tablas de esta pestaña.
+
+**Cuadros de la sección 6 (C Matriz):** bajo los gráficos de nivel y de prioridad hay dos cuadros: cuántos CE hay en cada
+nivel (o prioridad) por subcategoría, y la lista de esos CE con su grupo de capacitación y sus líderes de calidad. Sus
+propios filtros (subcategoría, nivel o prioridad, grupo y líder) solo cambian esos cuadros. Cada tabla se descarga en
+Excel (.xlsx) con el botón que tiene debajo.
 """
 
 def mostrar_explicacion(texto):
@@ -3031,7 +3039,7 @@ def mostrar_registro_revisiones():
     pendientes_reg = avance[avance["Avance"] != "Inicial y corregida"]
     if len(pendientes_reg):
         with st.expander(f"CE con registro pendiente ({len(pendientes_reg)})"):
-            st.dataframe(pendientes_reg, use_container_width=True, hide_index=True)
+            tabla_xlsx(pendientes_reg, "CE con registro pendiente", "reg_pendientes")
     if registro.empty:
         st.info("Aún no hay revisiones registradas para los CE seleccionados.")
         return
@@ -3068,7 +3076,7 @@ def mostrar_registro_revisiones():
 
     # Tabla: qué indicadores fallan en cada CE --------------------------------------------------------
     st.markdown("<div class='interes-titulo'>Indicadores con inconsistencia por CE</div>", unsafe_allow_html=True)
-    st.dataframe(incons, use_container_width=True, hide_index=True)
+    tabla_xlsx(incons, "Inconsistencias por CE", "reg_incons")
     st.caption("Indica qué solicitarle a cada CE: los indicadores de la columna «corregida» siguen pendientes. "
                "«Falta corregida» = aún no se registra la autoevaluación corregida.")
 
@@ -3117,15 +3125,15 @@ def mostrar_registro_revisiones():
     with st.expander("Matriz en tabla (símbolos)"):
         st.caption("✅ correcto en ambas · ❌→✅ resuelta · ❌→❌ persiste · ✅→❌ nueva inconsistencia · "
                    "«falta corregida» = aún no se registró la autoevaluación corregida.")
-        st.dataframe(matriz, use_container_width=True)
+        tabla_xlsx(matriz.reset_index(), "Matriz CE x indicador", "reg_matriz")
     with st.expander("Resumen por CE"):
-        st.dataframe(por_ce, use_container_width=True, hide_index=True)
+        tabla_xlsx(por_ce, "Resumen por CE", "reg_por_ce")
     with st.expander("Resumen por indicador"):
-        st.dataframe(por_ind, use_container_width=True, hide_index=True)
+        tabla_xlsx(por_ind, "Resumen por indicador", "reg_por_ind")
     with st.expander("Detalle de cada indicador (antes y después)"):
         st.caption("Una fila por CE e indicador con el último registro inicial y corregido: estados, resultado, cuántos "
                    "datos inconsistentes hubo, fecha, correo de quien registró cada revisión y el detalle.")
-        st.dataframe(detalle_antes_despues(ad, con_hoja=False), use_container_width=True, hide_index=True)
+        tabla_xlsx(detalle_antes_despues(ad, con_hoja=False), "Detalle antes y despues", "reg_detalle")
     st.download_button("Exportar a Excel", excel_supervision(registro, ult, ad, por_ce, por_ind, matriz, avance, incons),
                        f"supervision_autoevaluacion_{dt.datetime.now(ZONA_HORARIA):%Y%m%d_%H%M}.xlsx",
                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -3506,6 +3514,60 @@ def excel_analisis(hojas):
             ws.freeze_panes = "C2"
     return buf.getvalue()
 
+MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+def tabla_xlsx(df, nombre, clave, donde=st, **opciones):
+    """Tabla con un botón para descargarla en Excel (.xlsx). El botón de descarga CSV de la barra de la tabla se
+    oculta con CSS (contenedores «xlsx_…», ver B.1) para que la única descarga sea en Excel."""
+    with donde.container(key=f"xlsx_{clave}"):
+        st.dataframe(df, hide_index=True, use_container_width=True, **opciones)
+        st.download_button("Descargar tabla en Excel (.xlsx)", excel_analisis({nombre: df}),
+                           f"{nombre}_{dt.datetime.now(ZONA_HORARIA):%Y%m%d_%H%M}.xlsx", MIME_XLSX,
+                           icon=":material/download:", key=f"dl_{clave}", on_click="ignore")
+
+def cuadros_ce_por_categoria(c_l, ce, columna, categorias, orden_sub, clave, extra=()):
+    """Cuadros bajo un gráfico de la C Matriz: (1) cuántos CE hay en cada categoría (nivel o prioridad) por
+    subcategoría y (2) qué CE son, con su grupo de capacitación y sus líderes de calidad. Los filtros cambian ambos."""
+    info = ce[["Código CE", COL_GRUPO, "Líderes de calidad"]].drop_duplicates("Código CE")
+    t = c_l.merge(info, on="Código CE", how="left")
+    t = t[["Subcategoría", columna, *extra, "Código CE", "Centro escolar", COL_GRUPO, "Líderes de calidad"]]
+    t[[COL_GRUPO, "Líderes de calidad"]] = t[[COL_GRUPO, "Líderes de calidad"]].fillna("")
+    presentes = [c for c in categorias if c in set(t[columna])] + sorted(set(t[columna]) - set(categorias))
+    lideres = sorted({l.strip() for v in t["Líderes de calidad"] for l in v.split("/") if l.strip()})
+    f = st.columns(4)
+    sub = f[0].multiselect("Subcategoría", [s for s in orden_sub if s in set(t["Subcategoría"])],
+                           placeholder="Todas", key=f"{clave}_sub")
+    cat = f[1].multiselect(columna, presentes, placeholder="Todos", key=f"{clave}_cat")
+    gru = f[2].multiselect(COL_GRUPO, sorted(g for g in set(t[COL_GRUPO]) if g), placeholder="Todos",
+                           key=f"{clave}_grupo")
+    lid = f[3].multiselect("Líder de calidad", lideres, placeholder="Todos", key=f"{clave}_lider")
+    if sub:
+        t = t[t["Subcategoría"].isin(sub)]
+    if cat:
+        t = t[t[columna].isin(cat)]
+    if gru:
+        t = t[t[COL_GRUPO].isin(gru)]
+    if lid:
+        t = t[t["Líderes de calidad"].apply(lambda v: any(l in v for l in lid))]
+    if t.empty:
+        st.caption("Ningún CE cumple los filtros elegidos.")
+        return
+    orden_c = {c: i for i, c in enumerate(presentes)}
+    t = t.assign(_s=t["Subcategoría"].map(orden_indicador), _c=t[columna].map(orden_c),
+                 _l=t["Código CE"].str.len()).sort_values(["_s", "_c", "_l", "Código CE"]).drop(columns=["_s", "_c", "_l"])
+    conteo = (t.pivot_table(index="Subcategoría", columns=columna, values="Código CE", aggfunc="count", fill_value=0)
+              .reindex(columns=cat or list(categorias) + presentes[len([c for c in presentes if c in categorias]):],
+                       fill_value=0))
+    conteo = conteo.reindex(sorted(conteo.index, key=orden_indicador))
+    conteo.columns = [f"{columna} {c}" if columna == "Nivel" else str(c) for c in conteo.columns]
+    conteo = conteo.assign(**{"Total de CE": conteo.sum(axis=1)}).reset_index()
+    conteo.columns.name = None
+    st.markdown(f"**Cuántos CE hay en cada {columna.lower()}, por subcategoría**")
+    tabla_xlsx(conteo, f"Conteo {columna}", f"{clave}_conteo")
+    st.markdown(f"**Centros Escolares por subcategoría y {columna.lower()}** · {len(t)} filas · "
+                f"{t['Código CE'].nunique()} CE")
+    tabla_xlsx(t, f"CE por {columna}", f"{clave}_detalle", height=420)
+
 def barra_porcentaje(alt, df, x, y, titulo_x, orden=None, color="#2E75B6", alto_fila=24, tooltip=None):
     """Barras horizontales 0–100 % con la etiqueta del valor."""
     base = alt.Chart(df).encode(
@@ -3760,7 +3822,7 @@ def mostrar_analisis_exhaustivo():
                    "para ver el nombre del CE y su grupo de líderes."
                    + (f" {sin_arch} CE sin archivo no aparecen en el gráfico." if sin_arch else ""))
     barra = st.column_config.ProgressColumn
-    st.dataframe(vista, hide_index=True, use_container_width=True, column_config={
+    tabla_xlsx(vista, "Índice por CE", "indice_ce", column_config={
         "Índice de efectividad": barra("Índice de efectividad", min_value=0, max_value=100, format="%.1f"),
         **{v: barra(v, min_value=0, max_value=100, format="%.0f") for v in COMPONENTES.values()}})
 
@@ -3790,7 +3852,7 @@ def mostrar_analisis_exhaustivo():
         st.altair_chart((barras + puntos).properties(
             height=22 * len(orden_l), autosize=alt.AutoSizeParams(type="fit-x", contains="padding")),
             use_container_width=True)
-        st.dataframe(lideres, hide_index=True, use_container_width=True, column_config={
+        tabla_xlsx(lideres, "Líderes de calidad", "lideres", column_config={
             "Índice promedio (CE con archivo)": barra("Índice promedio (CE con archivo)", min_value=0, max_value=100,
                                                       format="%.1f"),
             "% de CE con archivo": barra("% de CE con archivo", min_value=0, max_value=100, format="%.0f")})
@@ -3800,7 +3862,7 @@ def mostrar_analisis_exhaustivo():
                            "Índice promedio (CE con archivo)": ("Índice de efectividad", "mean")})
                    .round(1).reset_index().sort_values("Índice promedio (CE con archivo)", ascending=False))
         with st.expander("Resumen por grupo de capacitación"):
-            st.dataframe(grupos, hide_index=True, use_container_width=True)
+            tabla_xlsx(grupos, "Resumen por grupo", "grupos")
     if len(con):
         # 4) A-B Datos ---------------------------------------------------------------------------------
         st.markdown("<div class='interes-titulo'>4. A-B Datos</div>", unsafe_allow_html=True)
@@ -3827,7 +3889,7 @@ def mostrar_analisis_exhaustivo():
             cargos = (b_l["Cargo escrito"].replace("", "(sin cargo)").str.upper().str.strip().value_counts()
                       .head(10).reset_index())
             cargos.columns = ["Cargo escrito", "Integrantes"]
-            g2.dataframe(cargos, hide_index=True, use_container_width=True)
+            tabla_xlsx(cargos, "Cargos B Equipo", "cargos", donde=g2)
         else:
             g2.caption("Ningún CE anotó integrantes en el cuadro B.")
 
@@ -3864,6 +3926,14 @@ def mostrar_analisis_exhaustivo():
             g2.markdown("**Prioridad en el plan (líder de calidad y Director)**")
             g2.altair_chart(barras_apiladas(alt, c_l[c_l["Nivel"] != "N/A"], "Subcategoría", "Prioridad en el plan",
                                             COLORES_PRIORIDAD, orden_sub, "% de CE (sin N/A)"), use_container_width=True)
+            with st.expander("📋 Cuadros: CE por nivel en cada subcategoría (con grupo y líderes de calidad)",
+                             expanded=True):
+                cuadros_ce_por_categoria(c_l, ce, "Nivel", list(COLORES_NIVEL_C), orden_sub, "c_nivel")
+            with st.expander("📋 Cuadros: CE por prioridad en el plan en cada subcategoría (con grupo y líderes de "
+                             "calidad)", expanded=True):
+                st.caption("Como en el gráfico, no se incluyen las subcategorías en N/A.")
+                cuadros_ce_por_categoria(c_l[c_l["Nivel"] != "N/A"], ce, "Prioridad en el plan",
+                                         list(COLORES_PRIORIDAD), orden_sub, "c_prioridad", extra=("Nivel",))
             g1, g2 = st.columns(2)
             ev = (c_l.assign(vacia=c_l["Palabras de la evidencia"] == 0).groupby("Subcategoría")["vacia"].mean() * 100
                   ).reset_index(name="% de CE con la evidencia vacía")
@@ -3935,7 +4005,7 @@ def mostrar_analisis_exhaustivo():
                        "tienen los resultados calculados).")
         sub = resumen_subcategorias(m_l, c_l, f_l, f2_l, por_ind_cons)
         with st.expander("Estadística por subcategoría (tabla)"):
-            st.dataframe(sub, hide_index=True, use_container_width=True)
+            tabla_xlsx(sub, "Por subcategoría", "por_subcategoria")
 
     hojas = {"Índice por CE": vista, "Líderes de calidad": lideres,
              "Por subcategoría": resumen_subcategorias(m_l, c_l, f_l, f2_l, por_ind_cons) if len(con) else None,
