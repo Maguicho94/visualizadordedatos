@@ -2946,15 +2946,15 @@ F.1 y F.2 se llenan solas según los niveles, así que si el CE no tiene filas e
 **Palabras escritas:** se cuentan las palabras de cada celda de texto; una celda vacía tiene 0 palabras. Los promedios y
 diagramas de caja de palabras usan solo las celdas con texto.
 
-**Líderes de calidad:** la programación de visitas indica qué pareja apoyó a cada CE. Cada CE cuenta para los dos líderes
-de la pareja.
+**Líderes de calidad:** la página de Formación de Directores indica qué grupo de capacitación (trío o cuarteto de
+facilitadores y apoyos, p. ej. AC-01) capacitó a cada CE. Cada CE cuenta para todos los integrantes de su grupo.
 - **Índice promedio (CE con archivo):** el promedio del índice de los CE del líder que tienen autoevaluación analizada.
 - **Índice promedio (asignados; sin archivo = 0):** el mismo promedio, pero los CE sin autoevaluación cuentan como 0.
 
 **Datos de métricas consistentes:** el % de indicadores «Correcto» en la **primera** revisión inicial registrada del CE en
 «Registro de revisiones» (vacío si el CE no se ha registrado).
 
-Los filtros de pareja y de líder cambian todos los gráficos y tablas de esta pestaña.
+Los filtros de grupo de capacitación y de líder cambian todos los gráficos y tablas de esta pestaña.
 """
 
 def mostrar_explicacion(texto):
@@ -3135,8 +3135,8 @@ def mostrar_registro_revisiones():
 # B.7b Análisis exhaustivo de la autoevaluación inicial (segunda pestaña de Supervisión) ----------------
 # Fuentes: (1) el perfil de llenado de cada autoevaluación que recibe la página (se guarda solo al cargarla en
 # «Revisión del CE», en la pestaña «completitud» de la hoja de registro); (2) archivos que el supervisor sube aquí
-# (.xlsx o .zip), que no se guardan; (3) la programación de visitas: qué líderes de calidad (capacitadores)
-# apoyaron a cada CE; (4) el registro de revisiones (consistencia de «Datos de métricas» en la revisión inicial).
+# (.xlsx o .zip), que no se guardan; (3) los grupos de capacitación de Formación de Directores: qué líderes de
+# calidad (capacitadores) capacitaron a cada CE; (4) el registro de revisiones (consistencia de «Datos de métricas» en la revisión inicial).
 TITULO_ANALISIS = ("Análisis exhaustivo de autoevaluación etapa inicial "
                    "(proceso finalizado en semana de formación)")
 COLUMNAS_COMPLETITUD = ["fecha", "codigo_ce", "nombre_ce", "tipo_revision", "registrado_por", "archivo", "huella",
@@ -3152,7 +3152,8 @@ COLORES_NIVEL_C = {"1": "#B42318", "2": "#F4B183", "3": "#A9D08E", "4": "#375623
 COLORES_ESTADO_M = {"Con dato": "#2E75B6", "Sin registro": "#F4B183", "No disponible": "#BFBFBF",
                     "Sin elegir": "#B42318"}
 COLORES_PRIORIDAD = {"Sí": "#1F4E79", "No": "#9DC3E6", "Vacía": "#F1A9A0"}
-ARCHIVO_PROGRAMACION = os.path.join(CARPETA, "programacion_visitas.cifrado")   # cifrar_programacion.py
+ARCHIVO_PROGRAMACION = os.path.join(CARPETA, "grupos_formacion.cifrado")   # cifrar_programacion.py
+COL_GRUPO = "Grupo de capacitación"                  # trío o cuarteto de líderes que capacitó al CE (p. ej. AC-01)
 
 def guardar_perfil(auto, nombre_archivo, tipo):
     """Guarda el perfil de llenado de la autoevaluación cargada (6 filas: A, B, M, C, F, F2) en «completitud»."""
@@ -3206,28 +3207,30 @@ def perfiles_del_registro(df, tipo="Inicial"):
                          "fecha": f["fecha"], "registrado_por": f["registrado_por"], "archivo": f["archivo"]}
     return perfiles
 
-# Programación de visitas (líderes de calidad por CE) ---------------------------------------------
-def programacion_de_html(texto):
-    """Lista de CE de la página «Programación de Visitas» (datos JSON dentro de <script id="data">)."""
-    m = re.search(r'<script id="data" type="application/json">(.*?)</script>', texto, re.S)
+# Grupos de capacitación (líderes de calidad por CE) ----------------------------------------------
+# Fuente: la página «Formacion_Directores_7_11_Dic… .html». Cada CE pertenece a un grupo de capacitación (p. ej.
+# AC-01) con sus integrantes (facilitadores y apoyos: tríos o cuartetos); todos cuentan como líderes del CE.
+def grupos_de_html(texto):
+    """Lista de CE de la página «Formación de Directores» (objeto JSON «const D = {sedes, groups, ces, …}»).
+    Solo se toma lo que usa el análisis: código, nombre, grupo, integrantes, departamento y distrito."""
+    m = re.search(r"const\s+D\s*=\s*", texto)
     if not m:
-        raise ValueError("no se encontraron los datos de las visitas en el archivo HTML.")
-    datos = json.loads(m.group(1))
-    salida = []
-    for v in datos.get("v", []):                  # el día de visita no se usa en el análisis
-        salida.append({"codigo": str(v.get("c", "")).strip(), "centro": v.get("n", ""), "pareja": v.get("p", ""),
-                       "lideres": [x.strip() for x in str(v.get("who", "")).split("/") if x.strip()],
-                       "departamento": v.get("dep", ""), "distrito": v.get("dis", "")})
-    return salida
+        raise ValueError("no se encontraron los datos de los grupos de capacitación en el archivo HTML.")
+    datos, _ = json.JSONDecoder().raw_decode(texto[m.end():])
+    integrantes = {g["id"]: [p.get("n", "").strip() for p in g.get("lead", []) if p.get("n", "").strip()]
+                   for g in datos.get("groups", [])}
+    return [{"codigo": str(c.get("c", "")).strip(), "centro": c.get("n", ""), "grupo": c.get("g", ""),
+             "lideres": integrantes.get(c.get("g", ""), []), "departamento": c.get("dep", ""),
+             "distrito": c.get("dist", "")} for c in datos.get("ces", [])]
 
 @st.cache_data(show_spinner=False, ttl=3600, max_entries=3)
 def leer_programacion(contenido):
-    """Acepta la página HTML de la programación, o el archivo cifrado con cifrar_programacion.py (JSON)."""
+    """Acepta la página HTML de Formación de Directores, o el archivo cifrado con cifrar_programacion.py (JSON)."""
     datos = descifrar(contenido) if es_cifrado(contenido) else contenido
     texto = datos.decode("utf-8", errors="replace")
     if texto.lstrip().startswith("["):
         return json.loads(texto)
-    return programacion_de_html(texto)
+    return grupos_de_html(texto)
 
 def obtener_programacion():
     """(lista de CE con sus líderes, origen) desde el archivo subido aquí, el cifrado junto a la app o el HTML local."""
@@ -3236,7 +3239,7 @@ def obtener_programacion():
         return leer_programacion(subido[0]), subido[1]
     candidatos = [ARCHIVO_PROGRAMACION] + sorted(
         os.path.join(CARPETA, n) for n in os.listdir(CARPETA)
-        if n.lower().endswith(".html") and "programaci" in quitar_acentos(n))
+        if n.lower().endswith(".html") and "formacion" in quitar_acentos(n))
     error = None
     for ruta in candidatos:
         if os.path.exists(ruta):
@@ -3324,7 +3327,7 @@ def tablas_analisis(perfiles, programacion, consistencia):
     for cod in sorted(set(prog) | set(perfiles), key=lambda c: (len(c), c)):
         x, pf = prog.get(cod, {}), perfiles.get(cod)
         fila = {"Código CE": cod, "Centro escolar": x.get("centro") or (pf or {}).get("nombre", ""),
-                "Pareja": x.get("pareja", ""),
+                COL_GRUPO: x.get("grupo") or x.get("pareja", ""),
                 "Líderes de calidad": " / ".join(x.get("lideres", [])),
                 "Departamento": x.get("departamento", ""), "Distrito": x.get("distrito", ""),
                 "Origen del archivo": pf["origen"] if pf else "Sin archivo",
@@ -3377,7 +3380,7 @@ def tablas_analisis(perfiles, programacion, consistencia):
         fila["Nivel de llenado"] = nivel_llenado(fila["Índice de efectividad"])
         fila["Datos de métricas consistentes (revisión inicial, %)"] = consistencia.get(cod)
         filas.append(fila)
-    columnas = (["Código CE", "Centro escolar", "Pareja", "Líderes de calidad", "Departamento",
+    columnas = (["Código CE", "Centro escolar", COL_GRUPO, "Líderes de calidad", "Departamento",
                  "Distrito", "Origen del archivo", "Fecha", "Registrado por", "Archivo"] + list(COMPONENTES.values())
                 + ["Índice de efectividad", "Nivel de llenado", "Datos de métricas consistentes (revisión inicial, %)",
                    "Integrantes del equipo", "Evidencias escritas (C)", "Palabras promedio por evidencia escrita",
@@ -3413,7 +3416,7 @@ def resumen_lideres(ce):
     filas = []
     for _, x in ce.iterrows():
         for lider in [l.strip() for l in str(x["Líderes de calidad"] or "").split("/") if l.strip()]:
-            filas.append({"Líder de calidad": lider, "Pareja": x["Pareja"], "Código CE": x["Código CE"],
+            filas.append({"Líder de calidad": lider, COL_GRUPO: x[COL_GRUPO], "Código CE": x["Código CE"],
                           "Índice": x["Índice de efectividad"],
                           **{k: x[k] for k in COMPONENTES.values()}})
     if not filas:
@@ -3421,7 +3424,7 @@ def resumen_lideres(ce):
     t = pd.DataFrame(filas)
     def agregar(g):
         con = g["Índice"].dropna()
-        return pd.Series({"Pareja": " / ".join(sorted(set(g["Pareja"]))), "CE asignados": len(g),
+        return pd.Series({COL_GRUPO: " / ".join(sorted(set(g[COL_GRUPO]))), "CE asignados": len(g),
                           "CE con archivo": len(con), "% de CE con archivo": round(100 * len(con) / len(g), 1),
                           "Índice promedio (CE con archivo)": round(con.mean(), 1) if len(con) else None,
                           "Índice promedio (asignados; sin archivo = 0)": round(g["Índice"].fillna(0).mean(), 1),
@@ -3598,7 +3601,7 @@ def grafico_cuadrantes(alt, gi):
             fila, col = divmod(i, cols)
             diam = diam_max * math.sqrt(0.3 + 0.7 * r["Índice de efectividad"] / 100)
             puntos.append({"Código CE": r["Código CE"], "Centro escolar": r["Centro escolar"] or "",
-                           "Pareja": r["Pareja"] if isinstance(r["Pareja"], str) else "",
+                           COL_GRUPO: r[COL_GRUPO] if isinstance(r[COL_GRUPO], str) else "",
                            "Líderes de calidad": r["Líderes de calidad"] if isinstance(r["Líderes de calidad"], str) else "",
                            "Índice de efectividad": r["Índice de efectividad"], "Nivel de llenado": nivel, "area": diam ** 2,
                            "Etiqueta": f"{r['Índice de efectividad']:.0f}" if diam >= 24 else "",
@@ -3619,7 +3622,7 @@ def grafico_cuadrantes(alt, gi):
             size=alt.Size("area:Q", legend=None, scale=None),
             color=alt.Color("Nivel de llenado:N", legend=None,
                             scale=alt.Scale(domain=niveles, range=[NIVELES_LLENADO[n] for n in niveles])),
-            tooltip=["Código CE:N", "Centro escolar:N", "Pareja:N", "Líderes de calidad:N",
+            tooltip=["Código CE:N", "Centro escolar:N", f"{COL_GRUPO}:N", "Líderes de calidad:N",
                      alt.Tooltip("Índice de efectividad:Q", format=".1f"), "Nivel de llenado:N"])
         capas.append(burbujas)
         if d["Etiqueta"].ne("").any():               # burbujas grandes: el índice se lee dentro
@@ -3635,8 +3638,8 @@ def mostrar_analisis_exhaustivo():
     alt.data_transformers.disable_max_rows()
     st.markdown(f"<div class='paso'><b>{TITULO_ANALISIS}</b>Revisión del nivel de llenado de los archivos de "
                 "autoevaluación (hojas A-B Datos, Datos de métricas, C Matriz y F Análisis) de los Centros Escolares "
-                "de la muestra, el índice de efectividad de cada CE y el desempeño de las parejas de líderes de calidad "
-                "que apoyaron el llenado. El proceso se realizó el miércoles 16 y el jueves 17 de diciembre (semana de "
+                "de la muestra, el índice de efectividad de cada CE y el desempeño de los grupos de líderes de calidad "
+                "(tríos o cuartetos) que capacitaron a cada CE. El proceso se realizó el miércoles 16 y el jueves 17 de diciembre (semana de "
                 "formación).</div>", unsafe_allow_html=True)
     mostrar_explicacion(EXPLICACION_ANALISIS)
 
@@ -3660,8 +3663,9 @@ def mostrar_analisis_exhaustivo():
                    "archivo subido aquí.")
         subidos = st.file_uploader("Archivos de autoevaluación (.xlsx o .zip)", type=["xlsx", "xlsm", "zip"],
                                    accept_multiple_files=True, key="analisis_archivos")
-        prog_subida = st.file_uploader("Programación de visitas (página .html), solo si quiere usar una versión más "
-                                       "reciente", type=["html", "htm"], key="analisis_programacion")
+        prog_subida = st.file_uploader("Grupos de capacitación (página .html de Formación de Directores), solo si "
+                                       "quiere usar una versión más reciente", type=["html", "htm"],
+                                       key="analisis_programacion")
         if prog_subida:
             st.session_state["_programacion_subida"] = (prog_subida.getvalue(), prog_subida.name)
     if aviso_registro:
@@ -3676,9 +3680,9 @@ def mostrar_analisis_exhaustivo():
         programacion, origen_prog = obtener_programacion()
     except Exception as e:
         programacion, origen_prog = [], ""
-        st.warning(f"No se pudo leer la programación de visitas: {e}")
+        st.warning(f"No se pudieron leer los grupos de capacitación: {e}")
     if not programacion:
-        st.caption("No se encontró la programación de visitas (líderes por CE): se analizan solo los CE con archivo. "
+        st.caption("No se encontraron los grupos de capacitación (líderes por CE): se analizan solo los CE con archivo. "
                    "Súbala en «Fuentes de datos y archivos adicionales».")
     if not perfiles and not programacion:
         st.info("Aún no hay autoevaluaciones para analizar.")
@@ -3688,14 +3692,14 @@ def mostrar_analisis_exhaustivo():
 
     # Filtros --------------------------------------------------------------------------------------------
     f1, f2 = st.columns(2)
-    parejas_todas = sorted(p for p in ce["Pareja"].dropna().unique() if p)
-    nombres_pareja = ce.dropna(subset=["Pareja"]).groupby("Pareja")["Líderes de calidad"].first().to_dict()
-    pareja = f1.multiselect("Pareja de líderes", parejas_todas, placeholder="Todas las parejas", key="analisis_parejas",
-                            format_func=lambda p: f"{p} — {nombres_pareja.get(p, '')}")
+    grupos_todos = sorted(p for p in ce[COL_GRUPO].dropna().unique() if p)
+    nombres_grupo = ce.dropna(subset=[COL_GRUPO]).groupby(COL_GRUPO)["Líderes de calidad"].first().to_dict()
+    grupo = f1.multiselect(COL_GRUPO, grupos_todos, placeholder="Todos los grupos", key="analisis_grupos",
+                           format_func=lambda p: f"{p} — {nombres_grupo.get(p, '')}")
     lideres_todos = sorted({l.strip() for v in ce["Líderes de calidad"].dropna() for l in str(v).split("/") if l.strip()})
     lider = f2.multiselect("Líder de calidad", lideres_todos, placeholder="Todos los líderes", key="analisis_lideres")
-    if pareja:
-        ce = ce[ce["Pareja"].isin(pareja)]
+    if grupo:
+        ce = ce[ce[COL_GRUPO].isin(grupo)]
     if lider:
         ce = ce[ce["Líderes de calidad"].fillna("").apply(lambda v: any(l in v for l in lider))]
     codigos = set(ce["Código CE"])
@@ -3707,7 +3711,7 @@ def mostrar_analisis_exhaustivo():
     # 1) Panorama general ----------------------------------------------------------------------------
     st.markdown("<div class='interes-titulo'>1. Panorama general</div>", unsafe_allow_html=True)
     k = st.columns(5)
-    k[0].metric("CE en la muestra", len(ce), help=f"Programación de visitas: {origen_prog or 'no disponible'}.")
+    k[0].metric("CE en la muestra", len(ce), help=f"Grupos de capacitación: {origen_prog or 'no disponible'}.")
     k[1].metric("CE con archivo analizado", len(con),
                 f"{100 * len(con) / len(ce):.0f} %" if len(ce) else None, delta_color="off")
     k[2].metric("Índice de efectividad promedio", f"{con['Índice de efectividad'].mean():.1f}" if len(con) else "—")
@@ -3753,7 +3757,7 @@ def mostrar_analisis_exhaustivo():
         st.caption("Cada burbuja es un CE con archivo analizado, ubicada en el cuadrante de su nivel; dentro de cada cuadrante "
                    "van de mayor a menor índice (de izquierda a derecha y de arriba abajo) y el tamaño de la burbuja crece con "
                    f"el índice (en los cuadrantes con pocos CE las burbujas son más grandes y muestran el índice). Índice promedio: {gi['Índice de efectividad'].mean():.1f}. Pase el cursor sobre una burbuja "
-                   "para ver el nombre del CE y su pareja de líderes."
+                   "para ver el nombre del CE y su grupo de líderes."
                    + (f" {sin_arch} CE sin archivo no aparecen en el gráfico." if sin_arch else ""))
     barra = st.column_config.ProgressColumn
     st.dataframe(vista, hide_index=True, use_container_width=True, column_config={
@@ -3765,9 +3769,9 @@ def mostrar_analisis_exhaustivo():
                 unsafe_allow_html=True)
     lideres, detalle_lider = resumen_lideres(ce)
     if lideres.empty:
-        st.caption("Sin programación de visitas no se puede vincular a los líderes con los CE.")
+        st.caption("Sin los grupos de capacitación no se puede vincular a los líderes con los CE.")
     else:
-        st.caption("Cada líder suma los CE que apoyó (si la visita fue en pareja, el CE cuenta para los dos). Barra = "
+        st.caption("Cada líder suma los CE que capacitó su grupo (el CE cuenta para todos los integrantes del grupo). Barra = "
                    "índice promedio de sus CE con archivo; punto = cada CE; entre paréntesis, cuántos de sus CE asignados "
                    "tienen archivo.")
         rotulo = {r["Líder de calidad"]: f"{r['Líder de calidad']} ({int(r['CE con archivo'])} de "
@@ -3777,7 +3781,7 @@ def mostrar_analisis_exhaustivo():
         barras = alt.Chart(lid).mark_bar(color="#9DC3E6").encode(
             y=alt.Y("Líder:N", sort=orden_l, title=None, axis=alt.Axis(labelLimit=320)),
             x=alt.X("Índice promedio (CE con archivo):Q", title="Índice de efectividad", scale=alt.Scale(domain=[0, 100])),
-            tooltip=["Líder de calidad", "Pareja", "CE asignados", "CE con archivo",
+            tooltip=["Líder de calidad", COL_GRUPO, "CE asignados", "CE con archivo",
                      "Índice promedio (CE con archivo)", "Índice promedio (asignados; sin archivo = 0)"])
         puntos = alt.Chart(detalle_lider.dropna(subset=["Índice"]).assign(
             Líder=lambda t: t["Líder de calidad"].map(rotulo))).mark_circle(size=40, color="#1F4E79").encode(
@@ -3790,13 +3794,13 @@ def mostrar_analisis_exhaustivo():
             "Índice promedio (CE con archivo)": barra("Índice promedio (CE con archivo)", min_value=0, max_value=100,
                                                       format="%.1f"),
             "% de CE con archivo": barra("% de CE con archivo", min_value=0, max_value=100, format="%.0f")})
-        parejas = (ce[ce["Pareja"].fillna("") != ""].groupby("Pareja")
+        grupos = (ce[ce[COL_GRUPO].fillna("") != ""].groupby(COL_GRUPO)
                    .agg(**{"Líderes de calidad": ("Líderes de calidad", lambda s: " · ".join(sorted(set(s)))),
                            "CE asignados": ("Código CE", "count"), "CE con archivo": ("Índice de efectividad", "count"),
                            "Índice promedio (CE con archivo)": ("Índice de efectividad", "mean")})
                    .round(1).reset_index().sort_values("Índice promedio (CE con archivo)", ascending=False))
-        with st.expander("Resumen por pareja"):
-            st.dataframe(parejas, hide_index=True, use_container_width=True)
+        with st.expander("Resumen por grupo de capacitación"):
+            st.dataframe(grupos, hide_index=True, use_container_width=True)
     if len(con):
         # 4) A-B Datos ---------------------------------------------------------------------------------
         st.markdown("<div class='interes-titulo'>4. A-B Datos</div>", unsafe_allow_html=True)
