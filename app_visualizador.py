@@ -2966,6 +2966,357 @@ subcategoría, y la lista de esos CE con su grupo de capacitación y sus lídere
 Excel (.xlsx) con el botón que tiene debajo.
 """
 
+# Explicación de cada gráfico y tabla de Supervisión (botón «ℹ️ Explicación…» que se despliega al pulsarlo).
+# Si se modifica un gráfico o una tabla, actualice aquí su texto. {clave: (complemento del botón, texto)}
+EXPLICACIONES = {
+    # --- Registro de revisiones ---
+    "reg_avance": ("del gráfico", """
+**Qué muestra:** en qué etapa del registro está cada Centro Escolar. La barra es el 100 % de los CE y se divide en:
+- **Inicial y corregida** (azul oscuro): ya se registraron las dos revisiones.
+- **Solo inicial (falta corregida)** (azul claro).
+- **Solo corregida (falta inicial)** (amarillo).
+- **Sin registrar** (gris): nadie pulsó «Registrar revisión» para ese CE.
+
+**Qué CE cuentan:** todos los del consolidado más los registrados que no estén en él. Si elige CE en «Centros
+escolares», solo cuentan esos.
+
+**Cifras de arriba:** total de CE, cuántos tienen revisión inicial (incluye los que tienen ambas), cuántos tienen
+corregida y cuántos faltan; el % es sobre el total.
+
+**Cómo usarlo:** pase el cursor sobre la barra para ver cuántos CE hay en cada etapa. La lista de los que faltan está en
+«CE con registro pendiente».
+"""),
+    "reg_pendientes": ("de la tabla", """
+Los CE que aún **no tienen las dos revisiones** registradas (todos menos «Inicial y corregida»).
+
+**Columnas:** código, nombre, **Avance** (qué falta) y la fecha de la revisión inicial y de la corregida (vacía si no
+existe; si se registró varias veces, la más reciente).
+
+**Cómo usarla:** para saber a qué CE o revisor dar seguimiento. Se descarga en Excel con el botón de abajo.
+"""),
+    "reg_clave": ("de los indicadores clave", """
+Cifras calculadas con el **registro más reciente** de cada CE y tipo de revisión:
+- **Indicadores correctos (inicial / corregida):** de todas las filas registradas (un CE × un indicador), el % que quedó
+  «Correcto». Ej.: 10 CE × 20 indicadores = 200 filas; si 150 son correctas, 75 %.
+
+Las otras cuatro cuentan **pares CE–indicador** comparando la inicial con la corregida:
+- ✅ **Resueltas:** inconsistente en la inicial y correcto en la corregida.
+- ❌ **Persisten:** inconsistente en ambas.
+- ⚠️ **Nuevas:** correcto en la inicial e inconsistente en la corregida.
+- ⏳ **Sin corregida:** inconsistente en la inicial y todavía sin revisión corregida.
+
+Un indicador queda «Inconsistente» si al menos un dato de interés no coincide entre la autoevaluación, el archivo de
+Indicadores y el consolidado (vea «¿Cómo se obtienen estos resultados?» al inicio de la pestaña).
+"""),
+    "reg_antes_despues": ("del gráfico", """
+Cada fila es un **CE con al menos un indicador inconsistente** en alguna de sus revisiones.
+- **Punto naranja:** cuántos indicadores tenían inconsistencia en la revisión inicial.
+- **Punto azul:** cuántos quedan en la corregida.
+- **Línea gris:** la distancia entre ambos = lo que se corrigió.
+
+Si solo se ve el punto naranja, falta registrar la corregida. Si solo se ve el azul, el número no cambió (el azul tapa
+al naranja) o falta la inicial.
+
+Ordenado de más a menos indicadores pendientes. Los CE sin inconsistencias no aparecen (debajo se indica cuántos son).
+Pase el cursor sobre un punto para ver la lista de indicadores.
+"""),
+    "reg_incons": ("de la tabla", """
+Una fila por CE, de más a menos pendientes.
+- **Indicadores con inconsistencia (inicial / corregida):** los códigos de los indicadores que fallaron en cada
+  revisión. «Ninguno» = todos correctos; «Falta corregida» / «Falta inicial» = esa revisión no se ha registrado.
+- **N.º inconsistentes:** cuántos son.
+- **Resueltos, Persisten, Nuevos:** como en los indicadores clave, pero solo de ese CE.
+
+**Cómo usarla:** para indicar a cada CE qué corregir. La columna «corregida» es lo que sigue pendiente.
+"""),
+    "reg_por_indicador": ("del gráfico", """
+Por cada indicador, dos barras: cuántos CE lo tuvieron **inconsistente** en la revisión **inicial** (naranja) y en la
+**corregida** (azul).
+
+Muestra qué indicadores les cuestan más a los CE y si mejoran después de la corrección.
+
+**Cuidado:** mientras pocos CE tengan la corregida registrada, la barra azul será baja aunque no haya mejora. Al pasar el
+cursor se ve cuántos CE tienen esa revisión registrada y el % de CE con inconsistencia sobre ellos (este % sí es
+comparable entre las dos revisiones).
+"""),
+    "reg_mapa": ("del gráfico", """
+Un cuadro por **CE (filas)** e **indicador (columnas)**, con el color de su resultado:
+- Verde oscuro **Resuelta**, verde **Correcto en ambas**, verde muy claro **Correcto (sin revisión corregida)**.
+- Rojo **Persiste**, naranja **Nueva inconsistencia**, rosado **Sin revisión corregida** (inconsistente en la inicial y
+  falta la corregida).
+- Gris **Sin revisión inicial**.
+
+Los CE van de más a menos pendientes (rojo, naranja y rosado). Una **columna con mucho rojo** señala un indicador que a
+los CE les cuesta reportar bien. El interruptor de arriba deja solo los CE con pendientes. El cursor muestra el estado
+inicial y el corregido, y quién registró cada revisión.
+"""),
+    "reg_matriz": ("de la tabla", """
+La misma información del mapa, con símbolos: una fila por CE y una columna por indicador.
+
+✅ correcto en ambas · ❌→✅ resuelta · ❌→❌ persiste · ✅→❌ nueva inconsistencia · «❌ (falta corregida)» o
+«✅ (falta corregida)» = solo hay revisión inicial · «(solo corregida)» = falta la inicial.
+
+Útil para revisar un CE completo de un vistazo o descargarla en Excel.
+"""),
+    "reg_por_ce": ("de la tabla", """
+Una fila por CE, con el registro más reciente de cada revisión:
+- **Fecha inicial / corregida.**
+- **Indicadores correctos**, **indicadores con inconsistencia** y **% correctos** en cada revisión (vacío si esa revisión
+  no existe).
+- **Resueltas, Persisten, Nuevas:** pares CE–indicador según el antes y después.
+
+Sirve para comparar el avance de cada CE.
+"""),
+    "reg_por_ind": ("de la tabla", """
+Una fila por indicador:
+- **CE evaluados:** CE con alguna revisión de ese indicador.
+- **CE con revisión inicial / corregida:** cuántos tienen cada revisión.
+- **CE con inconsistencia** y **% CE con inconsistencia** en cada revisión. El % se calcula solo sobre los CE que tienen
+  esa revisión, para que la corregida no parezca mejor solo porque hay pocas registradas.
+- **Resueltas, Persisten, Nuevas.**
+"""),
+    "reg_detalle": ("de la tabla", """
+Una fila por CE e indicador con todo el antes y después: estado inicial y corregido, resultado, cuántos datos
+inconsistentes hubo en cada revisión, fecha y correo de quien registró cada una, y el **detalle** (qué dato no coincidió
+y con qué valores).
+
+Es la tabla más completa: úsela para preparar la retroalimentación a un CE (busque su código con la lupa de la tabla o
+filtre en Excel).
+"""),
+    # --- Análisis exhaustivo: panorama e índice ---
+    "an_panorama": ("de los indicadores", """
+- **CE en la muestra:** CE de los grupos de capacitación más los que tienen archivo, según los filtros de grupo y líder.
+- **CE con archivo analizado:** cuántos tienen su autoevaluación inicial analizada (y el % de la muestra).
+- **Índice de efectividad promedio** y **mediana**, entre los CE con archivo. La mediana es el índice del CE del medio:
+  si es muy distinta del promedio, hay CE con valores extremos.
+- **CE completos (≥ 90):** CE con índice de 90 o más.
+
+El índice (0–100) es el promedio del % de campos requeridos llenos en cada hoja que le aplica al CE (detalle en el texto
+de abajo y en «¿Cómo se obtienen estos resultados?»).
+"""),
+    "an_llenado_hoja": ("del gráfico", """
+Una barra por hoja del instrumento con el **promedio del puntaje de llenado** (0–100) de los CE con archivo. Ej.: 80 en
+«B. Equipo» = en promedio, los CE llenaron el 80 % de lo que pide esa hoja.
+
+F.1 y F.2 promedian solo los CE que tienen filas en esa tabla. La barra más baja es la hoja que más cuesta completar.
+"""),
+    "an_nivel_llenado": ("del gráfico", """
+Cuántos CE hay en cada nivel según su índice de efectividad: **Completo** 90–100, **Casi completo** 70–89,
+**Incompleto** 50–69, **Muy incompleto** menos de 50, y **Sin archivo** (CE de la muestra sin autoevaluación analizada).
+"""),
+    "an_distribucion": ("del gráfico", """
+Histograma: cuántos CE con archivo tienen su índice en cada tramo de 10 puntos (0–10, 10–20, …, 90–100).
+
+Muestra si la mayoría de los CE se concentra en valores altos o bajos, o si están muy dispersos.
+"""),
+    "an_cuadrantes": ("del gráfico", """
+Cuatro cuadrantes, uno por nivel de llenado (arriba Completo y Casi completo; abajo Incompleto y Muy incompleto), con el
+número y el % de CE de cada uno.
+
+Cada **burbuja es un CE** con archivo. Dentro del cuadrante van de mayor a menor índice (de izquierda a derecha y de
+arriba abajo), y la burbuja es más grande cuanto mayor es el índice. En los cuadrantes con pocos CE, el índice se lee
+dentro de la burbuja. Pase el cursor sobre una burbuja para ver el CE, su grupo y sus líderes.
+"""),
+    "an_tabla_indice": ("de la tabla", """
+Una fila por CE de la muestra, de mayor a menor índice (los CE sin archivo al final):
+- **Datos del CE:** código, nombre, grupo de capacitación, líderes de calidad, departamento y distrito.
+- **Origen del archivo** (página web o subido aquí), fecha, quién lo registró y nombre del archivo.
+- **Puntaje de cada hoja** (0–100, con barra), **Índice de efectividad** y **Nivel de llenado**.
+- **Datos de métricas consistentes:** % de indicadores «Correcto» en la primera revisión inicial registrada (vacío si el
+  CE no se ha registrado).
+- **Conteos:** integrantes del equipo; evidencias escritas en C y palabras promedio; brechas en F.1 con causas y acciones
+  escritas; buenas prácticas en F.2 con práctica y «cómo se sostiene» escritos.
+"""),
+    # --- Líderes de calidad ---
+    "an_lideres_graf": ("del gráfico", """
+Una fila por líder de calidad. Cada CE cuenta para **todos** los integrantes del grupo que lo capacitó.
+- **Barra:** índice promedio de sus CE con archivo.
+- **Puntos:** el índice de cada uno de esos CE (muestran si los resultados son parejos o dispersos).
+- **Entre paréntesis:** cuántos de sus CE asignados tienen archivo, p. ej. «(5 de 7)».
+
+Ordenado de mayor a menor promedio. Un promedio alto con pocos CE con archivo es menos representativo.
+"""),
+    "an_tabla_lideres": ("de la tabla", """
+Una fila por líder, ordenada por el índice promedio con los CE sin archivo contados como 0:
+- Grupo(s) de capacitación, **CE asignados**, **CE con archivo** y su %.
+- **Índice promedio (CE con archivo)** e **Índice promedio (asignados; sin archivo = 0)**: el segundo baja si faltan
+  autoevaluaciones de sus CE.
+- Índice mínimo y máximo, CE completos (≥ 90) y el promedio de cada hoja.
+"""),
+    "an_grupos": ("de la tabla", """
+Una fila por grupo de capacitación (p. ej. AC-01): sus integrantes, los CE asignados, los CE con archivo y el índice
+promedio de esos CE. Ordenada de mayor a menor índice.
+"""),
+    # --- A-B Datos ---
+    "an_a": ("del gráfico", """
+Por cada campo de «A. Datos generales», el **% de CE con archivo que lo llenó**. La barra más baja es el campo que más se
+deja vacío.
+
+Subdirector(a) no cuenta en el índice (puede no existir) y el índice global del año anterior solo cuenta si no es la
+primera autoevaluación del CE.
+"""),
+    "an_b": ("del gráfico y la tabla", """
+- **Gráfico:** cuántos CE anotaron 0, 1, 2… integrantes en el cuadro «B. Equipo».
+- **Integrantes promedio:** por CE con archivo.
+- **Filas completas:** % de integrantes con nombre, cargo y categorías a cargo.
+- **Sin «Categorías a cargo»:** % de integrantes sin ese dato.
+- **Tabla:** los 10 cargos más escritos y cuántos integrantes los tienen; «(SIN CARGO)» = cargo vacío.
+"""),
+    # --- Datos de métricas ---
+    "an_estado": ("del gráfico", """
+Por subcategoría (C1.1, C1.2…), cómo se reparten los CE con archivo según el **estado del dato** elegido en «Datos de
+métricas» (la barra completa = 100 % de los CE):
+- **Con dato** (azul): el CE dice tener el dato y debe escribir sus valores de entrada.
+- **Sin registro** (naranja claro) y **No disponible** (gris): el CE indica que no tiene el dato.
+- **Sin elegir** (rojo): dejó el estado vacío.
+
+Pase el cursor para ver cuántos CE hay en cada parte. Mucho rojo = subcategoría que los CE no completan.
+"""),
+    "an_completas": ("del gráfico", """
+**Qué mide:** si el CE llenó cada métrica como pide el instrumento. No revisa si el dato es correcto; eso lo muestra
+«Consistencia con el archivo de Indicadores».
+
+Una métrica es **Completa** cuando:
+- el estado es «Con dato» y están escritos **todos** sus valores de entrada, o
+- el estado es «Sin registro» o «No disponible» (no se exigen valores).
+
+Es **Incompleta** si el estado quedó «Sin elegir», o si es «Con dato» y falta al menos un valor. Los valores de entrada
+son las filas del bloque entre el código de la subcategoría y «Resultado de la métrica» (este se calcula solo y no
+cuenta).
+
+**Barra:** % de CE con la métrica completa en cada subcategoría. Es la misma regla del puntaje de «Datos de métricas»
+en el índice de efectividad.
+"""),
+    "an_consistencia": ("del gráfico", """
+Por subcategoría, el **% de CE revisados cuyo indicador quedó «Correcto»** en su **primera** revisión inicial
+registrada en «Registro de revisiones»: lo escrito en la autoevaluación coincide con el archivo de Indicadores y con el
+consolidado.
+
+Solo cuentan los CE que ya tienen revisión inicial registrada (el cursor muestra cuántos). A diferencia de «Métricas
+completas», aquí sí se revisa que el dato sea correcto. Con filtro de grupo o líder, se calcula solo con sus CE.
+"""),
+    "cu_estado": ("de los cuadros", """
+- **Conteo:** por subcategoría, cuántos CE eligieron cada estado del dato (Con dato, Sin registro, No disponible, Sin
+  elegir) y el total.
+- **Lista:** una fila por CE y subcategoría con el estado, los **valores de entrada** (cuántos pide el bloque) y los
+  **valores llenos** (cuántos escribió el CE), más el grupo de capacitación y los líderes de calidad.
+
+Los filtros de este cuadro (subcategoría, estado, grupo y líder) cambian las dos tablas. Ej.: estado «Sin elegir» y un
+grupo = CE de ese grupo que deben elegir el estado.
+"""),
+    "cu_completa": ("de los cuadros", """
+- **Conteo:** por subcategoría, cuántos CE la tienen **Completa** e **Incompleta**.
+- **Lista:** una fila por CE y subcategoría con la situación, el estado del dato, los valores de entrada que pide y los que
+  llenó, el grupo y los líderes. Si es «Con dato» con 4 valores de entrada y 2 llenos, faltan 2 datos; si el estado es
+  «Sin elegir», el CE no indicó si tenía el dato.
+
+**Cómo usarlos:** filtre «Incompleta» y un grupo o líder para obtener la lista de correcciones; descárguela en Excel.
+"""),
+    "cu_consistencia": ("de los cuadros", """
+- **Conteo:** por subcategoría, cuántos CE quedaron **Correcto** o **Inconsistente** en su primera revisión inicial
+  registrada.
+- **Lista:** una fila por CE y subcategoría revisada, con el resultado, el grupo y los líderes.
+
+Qué dato no coincidió se ve en «Registro de revisiones», tabla «Detalle de cada indicador» (que usa el registro más
+reciente de cada revisión).
+"""),
+    # --- C Matriz ---
+    "an_nivel": ("del gráfico", """
+Por subcategoría, cómo se reparten los CE con archivo según el **nivel** que la hoja «C Matriz» calcula sola con el
+resultado de la métrica:
+- **1** (rojo) y **2** (naranja claro): brechas; pasan a la tabla F.1.
+- **3** (verde claro) y **4** (verde oscuro); el nivel 4 pasa a la tabla F.2 (buenas prácticas).
+- **N/A** (gris): la subcategoría no aplica al CE.
+- **Sin nivel**: la celda quedó vacía o sin número (por lo general, porque la métrica no tiene resultado).
+
+Pase el cursor para ver cuántos CE hay en cada nivel.
+"""),
+    "an_prioridad": ("del gráfico", """
+Por subcategoría, si el líder de calidad y el Director la marcaron como **prioridad en el plan**: **Sí** (azul oscuro),
+**No** (azul claro) o **Vacía** (rosado: no eligieron). No incluye las subcategorías en N/A.
+
+Mucho rosado = decisión pendiente en esa subcategoría.
+"""),
+    "cu_nivel": ("de los cuadros", """
+- **Conteo:** por subcategoría, cuántos CE están en Nivel 1, 2, 3, 4, N/A y Sin nivel, y el total.
+- **Lista:** una fila por CE y subcategoría con su nivel, el grupo de capacitación y los líderes de calidad.
+
+Ej.: una subcategoría y el nivel 1 = CE con esa brecha más marcada; agregue un líder para ver solo los suyos.
+"""),
+    "cu_prioridad": ("de los cuadros", """
+- **Conteo:** por subcategoría (sin N/A), cuántos CE marcaron Sí, No o la dejaron Vacía.
+- **Lista:** una fila por CE y subcategoría con la prioridad, el **nivel** de esa subcategoría, el grupo y los líderes.
+
+Útil para revisar la coherencia: p. ej., subcategorías en nivel 1 marcadas «No» como prioridad, o prioridades vacías.
+"""),
+    "an_ev_vacias": ("del gráfico", """
+Por subcategoría, el **% de CE con archivo que dejó vacía** la celda «Evidencia y razón del nivel» de la C Matriz.
+Aquí se cuentan todas las subcategorías del CE, también las N/A (en el índice, las N/A no cuentan).
+"""),
+    "an_ev_palabras": ("del gráfico", """
+Diagrama de caja de cuántas palabras escribieron los CE en la evidencia (solo celdas con texto):
+- la **caja** abarca la mitad central de los CE (del 25 % al 75 %) y la **línea de adentro** es la mediana;
+- los **bigotes** llegan al mínimo y al máximo.
+
+Una caja muy a la izquierda indica evidencias muy cortas. Pase el cursor para ver los valores.
+"""),
+    # --- F Análisis ---
+    "f1_nivel": ("del gráfico", """
+Por subcategoría, cuántos CE la tienen como **brecha** en la tabla F.1, separados por nivel 1 (rojo) y 2 (naranja).
+F.1 se llena sola con las subcategorías en nivel 1 y 2. Las barras más largas son las brechas más comunes.
+"""),
+    "f1_resultado": ("del gráfico", """
+Cada punto es un CE con esa brecha, ubicado según el **resultado obtenido** en la métrica (en %) y coloreado por nivel
+(1 rojo, 2 naranja). Muestra qué tan bajos son los resultados y si hay CE muy por debajo del resto. Pase el cursor para
+ver el CE.
+"""),
+    "f1_vacias": ("del gráfico", """
+Por subcategoría, el **% de brechas de F.1 con la celda vacía** en «Causa principal identificada» (rojo) y en «Posibles
+acciones» (naranja). Una barra alta indica que los CE tienen la brecha, pero no la analizaron.
+"""),
+    "f1_palabras": ("del gráfico", """
+Diagrama de caja de las palabras escritas en la **causa** (azul oscuro) y en las **acciones** (azul claro), solo celdas
+con texto: la caja es la mitad central de los CE, la línea de adentro la mediana y los bigotes el mínimo y el máximo.
+Textos muy cortos sugieren un análisis poco desarrollado.
+"""),
+    "f2_cantidad": ("del gráfico", """
+Por subcategoría, cuántos CE la tienen en **nivel 4** y por eso aparece en la tabla F.2 (buenas prácticas para
+documentar y transferir).
+"""),
+    "f2_metricas": ("de los indicadores", """
+- **Buenas prácticas listadas:** filas de F.2 sumando todos los CE con archivo.
+- **Con práctica escrita:** % de esas filas con «práctica que explica el resultado» escrita.
+- **Con «cómo se sostiene»:** % con «cómo se sostiene sin acompañamiento» escrito.
+
+Debajo: cuántos CE tienen al menos una subcategoría en nivel 4 y el promedio por CE.
+"""),
+    "f2_vacias": ("del gráfico", """
+Por subcategoría, el **% de buenas prácticas de F.2 con la celda vacía** en «Práctica que explica el resultado» (rojo) y
+en «Cómo se sostiene sin acompañamiento» (naranja). Una barra alta = el CE llegó a nivel 4, pero no documentó cómo.
+"""),
+    "f2_palabras": ("del gráfico", """
+Diagrama de caja de las palabras escritas en la **práctica** (azul oscuro) y en **cómo se sostiene** (azul claro), solo
+celdas con texto: la caja es la mitad central de los CE, la línea de adentro la mediana y los bigotes el mínimo y el
+máximo.
+"""),
+    "an_sub": ("de la tabla", """
+Una fila por subcategoría con lo principal de cada hoja:
+- **Métricas:** % con estado «Con dato», % completas y % de CE consistentes en la revisión inicial.
+- **C:** nivel promedio y % en nivel 1–2 (sin N/A), resultado promedio, % de evidencia vacía, palabras de las evidencias
+  escritas (promedio, mediana y máximo), % de prioridad vacía y % «Sí».
+- **F.1:** CE con la brecha, % de causa y de acciones vacías, y palabras promedio escritas.
+- **F.2:** CE con la buena práctica, % de práctica y de «cómo se sostiene» vacíos, y palabras promedio escritas.
+
+Sirve para ver en una sola fila cómo le fue a cada subcategoría.
+"""),
+}
+
+def explicacion(clave, donde=st):
+    """Botón «ℹ️ Explicación del gráfico / de la tabla…» que al pulsarlo despliega el texto de EXPLICACIONES."""
+    tipo, texto = EXPLICACIONES[clave]
+    with donde.popover(f"ℹ️ Explicación {tipo}"):
+        st.markdown(texto)
+
 def mostrar_explicacion(texto):
     with st.expander("ℹ️ ¿Cómo se obtienen estos resultados?"):
         st.markdown(texto)
@@ -3017,6 +3368,7 @@ def mostrar_registro_revisiones():
 
     # 1) Avance del proceso -------------------------------------------------------------------------
     st.markdown("<div class='interes-titulo'>Avance del registro</div>", unsafe_allow_html=True)
+    explicacion("reg_avance")
     n_total, etapas = len(avance), avance["Avance"].value_counts()
     con_ini = int(etapas.get("Inicial y corregida", 0) + etapas.get("Solo inicial (falta corregida)", 0))
     con_cor = int(etapas.get("Inicial y corregida", 0) + etapas.get("Solo corregida (falta inicial)", 0))
@@ -3040,6 +3392,7 @@ def mostrar_registro_revisiones():
     pendientes_reg = avance[avance["Avance"] != "Inicial y corregida"]
     if len(pendientes_reg):
         with st.expander(f"CE con registro pendiente ({len(pendientes_reg)})"):
+            explicacion("reg_pendientes")
             tabla_xlsx(pendientes_reg, "CE con registro pendiente", "reg_pendientes")
     if registro.empty:
         st.info("Aún no hay revisiones registradas para los CE seleccionados.")
@@ -3058,12 +3411,14 @@ def mostrar_registro_revisiones():
     k[3].metric("❌ Persisten", int(r.get("Persiste", 0)))
     k[4].metric("⚠️ Nuevas", int(r.get("Nueva inconsistencia", 0)))
     k[5].metric("⏳ Sin corregida", int(r.get("Sin revisión corregida", 0)))
+    explicacion("reg_clave")
 
     orden = sorted(ult["indicador"].unique(), key=orden_indicador)
     incons = inconsistencias_por_ce(ad)
 
     # Antes y después por CE (puntos unidos) ------------------------------------------------------------
     st.markdown("<div class='interes-titulo'>Antes y después por CE</div>", unsafe_allow_html=True)
+    explicacion("reg_antes_despues")
     graf = grafico_antes_despues_ce(alt, incons)
     if graf is None:
         st.caption("Ningún CE tiene indicadores con inconsistencia.")
@@ -3077,6 +3432,7 @@ def mostrar_registro_revisiones():
 
     # Tabla: qué indicadores fallan en cada CE --------------------------------------------------------
     st.markdown("<div class='interes-titulo'>Indicadores con inconsistencia por CE</div>", unsafe_allow_html=True)
+    explicacion("reg_incons")
     tabla_xlsx(incons, "Inconsistencias por CE", "reg_incons")
     st.caption("Indica qué solicitarle a cada CE: los indicadores de la columna «corregida» siguen pendientes. "
                "«Falta corregida» = aún no se registra la autoevaluación corregida.")
@@ -3084,6 +3440,7 @@ def mostrar_registro_revisiones():
     # Barras por indicador: inicial vs corregida ------------------------------------------------------
     st.markdown("<div class='interes-titulo'>Indicadores con inconsistencia: inicial vs corregida</div>",
                 unsafe_allow_html=True)
+    explicacion("reg_por_indicador")
     st.altair_chart(grafico_por_indicador(alt, por_ind, orden), use_container_width=True)
     st.caption("Número de CE con el indicador inconsistente en cada revisión: muestra qué indicadores les cuestan más a "
                "los CE. Mientras pocos CE tengan la corregida registrada, la barra azul será baja aunque no haya mejora; "
@@ -3091,6 +3448,7 @@ def mostrar_registro_revisiones():
 
     # Mapa de calor CE × indicador -------------------------------------------------------------------
     st.markdown("<div class='interes-titulo'>Mapa por CE e indicador</div>", unsafe_allow_html=True)
+    explicacion("reg_mapa")
     n_pend = ad[ad["resultado"].isin(PENDIENTES)].groupby("codigo_ce").size()
     t = ad.assign(CE=[etiqueta_ce(c, n) for c, n in zip(ad["codigo_ce"], ad["nombre_ce"])],
                   pend=ad["codigo_ce"].map(n_pend).fillna(0).astype(int))
@@ -3126,14 +3484,18 @@ def mostrar_registro_revisiones():
     with st.expander("Matriz en tabla (símbolos)"):
         st.caption("✅ correcto en ambas · ❌→✅ resuelta · ❌→❌ persiste · ✅→❌ nueva inconsistencia · "
                    "«falta corregida» = aún no se registró la autoevaluación corregida.")
+        explicacion("reg_matriz")
         tabla_xlsx(matriz.reset_index(), "Matriz CE x indicador", "reg_matriz")
     with st.expander("Resumen por CE"):
+        explicacion("reg_por_ce")
         tabla_xlsx(por_ce, "Resumen por CE", "reg_por_ce")
     with st.expander("Resumen por indicador"):
+        explicacion("reg_por_ind")
         tabla_xlsx(por_ind, "Resumen por indicador", "reg_por_ind")
     with st.expander("Detalle de cada indicador (antes y después)"):
         st.caption("Una fila por CE e indicador con el último registro inicial y corregido: estados, resultado, cuántos "
                    "datos inconsistentes hubo, fecha, correo de quien registró cada revisión y el detalle.")
+        explicacion("reg_detalle")
         tabla_xlsx(detalle_antes_despues(ad, con_hoja=False), "Detalle antes y despues", "reg_detalle")
     st.download_button("Exportar a Excel", excel_supervision(registro, ult, ad, por_ce, por_ind, matriz, avance, incons),
                        f"supervision_autoevaluacion_{dt.datetime.now(ZONA_HORARIA):%Y%m%d_%H%M}.xlsx",
@@ -3530,9 +3892,11 @@ def tabla_xlsx(df, nombre, clave, donde=st, **opciones):
                            f"{nombre}_{dt.datetime.now(ZONA_HORARIA):%Y%m%d_%H%M}.xlsx", MIME_XLSX,
                            icon=":material/download:", key=f"dl_{clave}", on_click="ignore")
 
-def cuadros_ce_por_categoria(c_l, ce, columna, categorias, orden_sub, clave, extra=(), etiqueta=None):
+def cuadros_ce_por_categoria(c_l, ce, columna, categorias, orden_sub, clave, extra=(), etiqueta=None, ayuda=None):
     """Cuadros bajo un gráfico de la C Matriz: (1) cuántos CE hay en cada categoría (nivel o prioridad) por
     subcategoría y (2) qué CE son, con su grupo de capacitación y sus líderes de calidad. Los filtros cambian ambos."""
+    if ayuda:
+        explicacion(ayuda)
     info = ce[["Código CE", COL_GRUPO, "Líderes de calidad"]].drop_duplicates("Código CE")
     t = c_l.merge(info, on="Código CE", how="left")
     t = t[["Subcategoría", columna, *extra, "Código CE", "Centro escolar", COL_GRUPO, "Líderes de calidad"]]
@@ -3608,7 +3972,7 @@ def caja_palabras(alt, df, y, x, orden_y, titulo, alto_fila=22):
     ).properties(height=alto_fila * max(1, d[y].nunique()),
                  autosize=alt.AutoSizeParams(type="fit-x", contains="padding"))
 
-def graficos_textos(alt, df, columnas, orden_y, nombre_filas, g1, g2):
+def graficos_textos(alt, df, columnas, orden_y, nombre_filas, g1, g2, ayudas=None):
     """Dos gráficos para columnas de texto por subcategoría: % de celdas vacías (g1) y palabras escritas (g2).
     columnas = {columna de palabras: nombre que se muestra}; nombre_filas = «brechas» o «buenas prácticas»."""
     largo = df.melt(id_vars=["Código CE", "Subcategoría"], value_vars=list(columnas), var_name="Columna",
@@ -3619,6 +3983,8 @@ def graficos_textos(alt, df, columnas, orden_y, nombre_filas, g1, g2):
     vac = (largo.assign(v=largo["Palabras"] == 0).groupby(["Subcategoría", "Columna"])["v"].mean() * 100
            ).reset_index(name="% vacías")
     g1.markdown(f"**{nombres}: celdas vacías** (% de las {nombre_filas})")
+    if ayudas:
+        explicacion(ayudas[0], g1)
     g1.altair_chart(alt.Chart(vac).mark_bar().encode(
         y=alt.Y("Subcategoría:N", sort=orden_y, title=None), yOffset=alt.YOffset("Columna:N", sort=orden_col),
         x=alt.X("% vacías:Q", scale=alt.Scale(domain=[0, 100]), title=f"% de {nombre_filas} con la celda vacía"),
@@ -3628,6 +3994,8 @@ def graficos_textos(alt, df, columnas, orden_y, nombre_filas, g1, g2):
             height=30 * max(1, vac["Subcategoría"].nunique()),
             autosize=alt.AutoSizeParams(type="fit-x", contains="padding")), use_container_width=True)
     g2.markdown(f"**{nombres}: palabras escritas** (solo celdas con texto)")
+    if ayudas:
+        explicacion(ayudas[1], g2)
     d = largo[largo["Palabras"] > 0]
     if d.empty:
         g2.caption("Ningún CE escribió en estas celdas.")
@@ -3790,6 +4158,7 @@ def mostrar_analisis_exhaustivo():
     k[2].metric("Índice de efectividad promedio", f"{con['Índice de efectividad'].mean():.1f}" if len(con) else "—")
     k[3].metric("Mediana del índice", f"{con['Índice de efectividad'].median():.1f}" if len(con) else "—")
     k[4].metric("CE completos (≥ 90)", int((con["Índice de efectividad"] >= 90).sum()))
+    explicacion("an_panorama")
     st.caption("Índice de efectividad (0–100) = promedio del llenado de los campos requeridos en cada parte del "
                "archivo: A. Datos generales, B. Equipo, Datos de métricas, C Matriz, F.1 Brechas priorizadas y F.2 "
                "Buenas prácticas (F.1 y F.2 no cuentan si el CE no tiene filas en esa tabla). Campos requeridos: A, todos menos Subdirector(a) y el índice del año anterior solo "
@@ -3803,10 +4172,12 @@ def mostrar_analisis_exhaustivo():
                              "Llenado promedio (%)": [con[v].dropna().mean() if con[v].notna().any() else 0
                                                       for v in COMPONENTES.values()]})
         g1.markdown("**Llenado promedio por hoja**")
+        explicacion("an_llenado_hoja", g1)
         g1.altair_chart(barra_porcentaje(alt, prom, "Llenado promedio (%)", "Hoja", "% de campos requeridos llenos",
                                          orden=list(COMPONENTES.values()), alto_fila=34), use_container_width=True)
         dist = ce.groupby("Nivel de llenado").size().reindex(list(NIVELES_LLENADO), fill_value=0).reset_index(name="CE")
         g2.markdown("**CE por nivel de llenado**")
+        explicacion("an_nivel_llenado", g2)
         g2.altair_chart(alt.Chart(dist).mark_bar().encode(
             x=alt.X("Nivel de llenado:N", sort=list(NIVELES_LLENADO), title=None,      # «Completo» y «(90–100)» en 2 líneas
                   axis=alt.Axis(labelAngle=0, labelLimit=130, labelExpr="split(replace(datum.label, ' (', '|('), '|')")),
@@ -3814,6 +4185,7 @@ def mostrar_analisis_exhaustivo():
             color=alt.Color("Nivel de llenado:N", legend=None,
                             scale=alt.Scale(domain=list(NIVELES_LLENADO), range=list(NIVELES_LLENADO.values()))),
             tooltip=["Nivel de llenado", "CE"]).properties(height=240), use_container_width=True)
+        explicacion("an_distribucion")
         st.altair_chart(alt.Chart(con).mark_bar(color="#2E75B6").encode(
             x=alt.X("Índice de efectividad:Q", bin=alt.Bin(extent=[0, 100], step=10), title="Índice de efectividad"),
             y=alt.Y("count():Q", title="Centros Escolares"), tooltip=[alt.Tooltip("count():Q", title="CE")]
@@ -3825,6 +4197,7 @@ def mostrar_analisis_exhaustivo():
     gi = vista.dropna(subset=["Índice de efectividad"])
     if len(gi):
         st.markdown("**Mapa de cuadrantes: nivel del índice de efectividad de cada Centro Escolar**")
+        explicacion("an_cuadrantes")
         st.altair_chart(grafico_cuadrantes(alt, gi), use_container_width=True)
         sin_arch = len(ce) - len(gi)
         st.caption("Cada burbuja es un CE con archivo analizado, ubicada en el cuadrante de su nivel; dentro de cada cuadrante "
@@ -3833,6 +4206,7 @@ def mostrar_analisis_exhaustivo():
                    "para ver el nombre del CE y su grupo de líderes."
                    + (f" {sin_arch} CE sin archivo no aparecen en el gráfico." if sin_arch else ""))
     barra = st.column_config.ProgressColumn
+    explicacion("an_tabla_indice")
     tabla_xlsx(vista, "Índice por CE", "indice_ce", column_config={
         "Índice de efectividad": barra("Índice de efectividad", min_value=0, max_value=100, format="%.1f"),
         **{v: barra(v, min_value=0, max_value=100, format="%.0f") for v in COMPONENTES.values()}})
@@ -3844,6 +4218,7 @@ def mostrar_analisis_exhaustivo():
     if lideres.empty:
         st.caption("Sin los grupos de capacitación no se puede vincular a los líderes con los CE.")
     else:
+        explicacion("an_lideres_graf")
         st.caption("Cada líder suma los CE que capacitó su grupo (el CE cuenta para todos los integrantes del grupo). Barra = "
                    "índice promedio de sus CE con archivo; punto = cada CE; entre paréntesis, cuántos de sus CE asignados "
                    "tienen archivo.")
@@ -3863,6 +4238,7 @@ def mostrar_analisis_exhaustivo():
         st.altair_chart((barras + puntos).properties(
             height=22 * len(orden_l), autosize=alt.AutoSizeParams(type="fit-x", contains="padding")),
             use_container_width=True)
+        explicacion("an_tabla_lideres")
         tabla_xlsx(lideres, "Líderes de calidad", "lideres", column_config={
             "Índice promedio (CE con archivo)": barra("Índice promedio (CE con archivo)", min_value=0, max_value=100,
                                                       format="%.1f"),
@@ -3873,6 +4249,7 @@ def mostrar_analisis_exhaustivo():
                            "Índice promedio (CE con archivo)": ("Índice de efectividad", "mean")})
                    .round(1).reset_index().sort_values("Índice promedio (CE con archivo)", ascending=False))
         with st.expander("Resumen por grupo de capacitación"):
+            explicacion("an_grupos")
             tabla_xlsx(grupos, "Resumen por grupo", "grupos")
     if len(con):
         # 4) A-B Datos ---------------------------------------------------------------------------------
@@ -3880,11 +4257,13 @@ def mostrar_analisis_exhaustivo():
         g1, g2 = st.columns(2)
         pa = (a_l.groupby("Campo")["Lleno"].mean() * 100).reindex(CAMPOS_A).reset_index(name="% de CE con el campo lleno")
         g1.markdown("**A. Datos generales del Centro Escolar** · % de CE con cada campo lleno")
+        explicacion("an_a", g1)
         g1.altair_chart(barra_porcentaje(alt, pa, "% de CE con el campo lleno", "Campo", "% de CE", orden=CAMPOS_A),
                         use_container_width=True)
         g1.caption("Subdirector(a) no cuenta en el índice (puede no existir); el índice global del año anterior solo "
                    "cuenta si no es la primera autoevaluación del CE.")
         g2.markdown("**B. Equipo que participa en la autoevaluación**")
+        explicacion("an_b", g2)
         tam = con["Integrantes del equipo"].fillna(0).astype(int).value_counts().sort_index().reset_index()
         tam.columns = ["Integrantes", "CE"]
         g2.altair_chart(alt.Chart(tam).mark_bar(color="#2E75B6").encode(
@@ -3909,27 +4288,30 @@ def mostrar_analisis_exhaustivo():
         g1, g2 = st.columns(2)
         if len(m_l):
             g1.markdown("**Estado del dato elegido por subcategoría**")
+            explicacion("an_estado", g1)
             g1.altair_chart(barras_apiladas(alt, m_l, "Subcategoría", "Estado del dato", COLORES_ESTADO_M, orden_sub,
                                             "% de CE"), use_container_width=True)
             pm = (m_l.groupby("Subcategoría")["Completa"].mean() * 100).reset_index(name="% de CE con la métrica completa")
             g2.markdown("**Métricas completas** (estado elegido y, con dato, todos los valores de entrada)")
+            explicacion("an_completas", g2)
             g2.altair_chart(barra_porcentaje(alt, pm, "% de CE con la métrica completa", "Subcategoría", "% de CE",
                                              orden=orden_sub, alto_fila=22), use_container_width=True)
             with st.expander("📋 Cuadros: CE por estado del dato en cada subcategoría (con grupo y líderes de "
                              "calidad)", expanded=True):
-                cuadros_ce_por_categoria(m_l, ce, "Estado del dato", list(COLORES_ESTADO_M), orden_sub, "m_estado",
+                cuadros_ce_por_categoria(m_l, ce, "Estado del dato", list(COLORES_ESTADO_M), orden_sub, "m_estado", ayuda="cu_estado",
                                          extra=("Valores de entrada", "Valores llenos"), etiqueta="estado del dato")
             with st.expander("📋 Cuadros: CE con la métrica completa o incompleta en cada subcategoría (con grupo y "
                              "líderes de calidad)", expanded=True):
                 st.caption("Completa = estado del dato elegido y, si es «Con dato», todos los valores de entrada "
                            "escritos.")
                 m_c = m_l.assign(**{"Métrica": m_l["Completa"].map({1: "Completa", 0: "Incompleta"})})
-                cuadros_ce_por_categoria(m_c, ce, "Métrica", ["Completa", "Incompleta"], orden_sub, "m_completa",
+                cuadros_ce_por_categoria(m_c, ce, "Métrica", ["Completa", "Incompleta"], orden_sub, "m_completa", ayuda="cu_completa",
                                          extra=("Estado del dato", "Valores de entrada", "Valores llenos"),
                                          etiqueta="situación (métrica completa o incompleta)")
         if len(por_ind_cons):
             pc = por_ind_cons[por_ind_cons["Subcategoría"].isin(orden_sub)] if orden_sub else por_ind_cons
             st.markdown("**Consistencia con el archivo de Indicadores** (revisión inicial registrada en la página)")
+            explicacion("an_consistencia")
             st.altair_chart(barra_porcentaje(alt, pc, "% de CE con datos consistentes", "Subcategoría", "% de CE revisados",
                                              orden=sorted(pc["Subcategoría"], key=orden_indicador), alto_fila=22,
                                              color="#548235", tooltip=["Subcategoría", "CE revisados",
@@ -3940,7 +4322,7 @@ def mostrar_analisis_exhaustivo():
                 st.caption("Según la primera revisión inicial registrada de cada CE en «Registro de revisiones».")
                 dc = det_cons[det_cons["Subcategoría"].isin(pc["Subcategoría"])]
                 cuadros_ce_por_categoria(dc, ce, "Consistencia", ["Correcto", "Inconsistente"],
-                                         sorted(pc["Subcategoría"], key=orden_indicador), "m_consistencia",
+                                         sorted(pc["Subcategoría"], key=orden_indicador), "m_consistencia", ayuda="cu_consistencia",
                                          etiqueta="resultado de consistencia (correcto o inconsistente)")
         else:
             st.caption("Ningún CE del grupo o líder elegido tiene revisión inicial registrada, así que no hay datos de "
@@ -3953,26 +4335,30 @@ def mostrar_analisis_exhaustivo():
         if len(c_l):
             g1, g2 = st.columns(2)
             g1.markdown("**Nivel del CE (automático) por subcategoría**")
+            explicacion("an_nivel", g1)
             g1.altair_chart(barras_apiladas(alt, c_l, "Subcategoría", "Nivel", COLORES_NIVEL_C, orden_sub, "% de CE"),
                             use_container_width=True)
             g2.markdown("**Prioridad en el plan (líder de calidad y Director)**")
+            explicacion("an_prioridad", g2)
             g2.altair_chart(barras_apiladas(alt, c_l[c_l["Nivel"] != "N/A"], "Subcategoría", "Prioridad en el plan",
                                             COLORES_PRIORIDAD, orden_sub, "% de CE (sin N/A)"), use_container_width=True)
             with st.expander("📋 Cuadros: CE por nivel en cada subcategoría (con grupo y líderes de calidad)",
                              expanded=True):
-                cuadros_ce_por_categoria(c_l, ce, "Nivel", list(COLORES_NIVEL_C), orden_sub, "c_nivel")
+                cuadros_ce_por_categoria(c_l, ce, "Nivel", list(COLORES_NIVEL_C), orden_sub, "c_nivel", ayuda="cu_nivel")
             with st.expander("📋 Cuadros: CE por prioridad en el plan en cada subcategoría (con grupo y líderes de "
                              "calidad)", expanded=True):
                 st.caption("Como en el gráfico, no se incluyen las subcategorías en N/A.")
                 cuadros_ce_por_categoria(c_l[c_l["Nivel"] != "N/A"], ce, "Prioridad en el plan",
-                                         list(COLORES_PRIORIDAD), orden_sub, "c_prioridad", extra=("Nivel",))
+                                         list(COLORES_PRIORIDAD), orden_sub, "c_prioridad", extra=("Nivel",), ayuda="cu_prioridad")
             g1, g2 = st.columns(2)
             ev = (c_l.assign(vacia=c_l["Palabras de la evidencia"] == 0).groupby("Subcategoría")["vacia"].mean() * 100
                   ).reset_index(name="% de CE con la evidencia vacía")
             g1.markdown("**Evidencia y razón del nivel: celdas vacías**")
+            explicacion("an_ev_vacias", g1)
             g1.altair_chart(barra_porcentaje(alt, ev, "% de CE con la evidencia vacía", "Subcategoría", "% de CE",
                                              orden=orden_sub, alto_fila=22, color="#B42318"), use_container_width=True)
             g2.markdown("**Evidencia y razón del nivel: palabras escritas** (solo celdas con texto)")
+            explicacion("an_ev_palabras", g2)
             caja = caja_palabras(alt, c_l, "Subcategoría", "Palabras de la evidencia", orden_sub, "Palabras por celda")
             if caja is None:
                 g2.caption("Ningún CE escribió evidencias.")
@@ -3987,6 +4373,7 @@ def mostrar_analisis_exhaustivo():
         if len(f_l):
             g1, g2 = st.columns(2)
             g1.markdown("**Brechas por subcategoría y nivel**")
+            explicacion("f1_nivel", g1)
             nf = f_l.groupby(["Subcategoría", "Nivel"]).size().reset_index(name="CE")
             g1.altair_chart(alt.Chart(nf).mark_bar().encode(
                 y=alt.Y("Subcategoría:N", sort=orden_sub, title=None),
@@ -3997,6 +4384,7 @@ def mostrar_analisis_exhaustivo():
                     height=22 * max(1, nf["Subcategoría"].nunique()),
                     autosize=alt.AutoSizeParams(type="fit-x", contains="padding")), use_container_width=True)
             g2.markdown("**Resultado obtenido en las brechas** (cada punto es un CE)")
+            explicacion("f1_resultado", g2)
             g2.altair_chart(alt.Chart(f_l.dropna(subset=["Resultado"])).mark_circle(size=50, opacity=0.6).encode(
                 y=alt.Y("Subcategoría:N", sort=orden_sub, title=None),
                 x=alt.X("Resultado:Q", title="Resultado obtenido", axis=alt.Axis(format="%")),
@@ -4006,7 +4394,7 @@ def mostrar_analisis_exhaustivo():
                          autosize=alt.AutoSizeParams(type="fit-x", contains="padding")), use_container_width=True)
             g1, g2 = st.columns(2)
             graficos_textos(alt, f_l, {"Palabras de la causa": "Causa principal identificada",
-                                       "Palabras de las acciones": "Posibles acciones"}, orden_sub, "brechas", g1, g2)
+                                       "Palabras de las acciones": "Posibles acciones"}, orden_sub, "brechas", g1, g2, ayudas=("f1_vacias", "f1_palabras"))
         else:
             st.caption("No hay brechas en la tabla F.1 de los archivos analizados (o los archivos no tienen los "
                        "resultados calculados: deben guardarse desde Excel o Google Sheets).")
@@ -4015,6 +4403,7 @@ def mostrar_analisis_exhaustivo():
             g1, g2 = st.columns(2)
             n2 = f2_l.groupby("Subcategoría").size().reset_index(name="CE")
             g1.markdown("**CE con buena práctica por subcategoría**")
+            explicacion("f2_cantidad", g1)
             g1.altair_chart(alt.Chart(n2).mark_bar(color="#375623").encode(
                 y=alt.Y("Subcategoría:N", sort=orden_sub, title=None),
                 x=alt.X("CE:Q", title="CE con la subcategoría en nivel 4", axis=alt.Axis(tickMinStep=1, format="d")),
@@ -4025,18 +4414,20 @@ def mostrar_analisis_exhaustivo():
             k2[0].metric("Buenas prácticas listadas", len(f2_l), help="Filas de F.2 en todos los CE analizados.")
             k2[1].metric("Con práctica escrita", f"{100 * (f2_l['Palabras de la práctica'] > 0).mean():.0f} %")
             k2[2].metric("Con «cómo se sostiene»", f"{100 * (f2_l['Palabras de «cómo se sostiene»'] > 0).mean():.0f} %")
+            explicacion("f2_metricas", g2)
             por_ce2 = f2_l.groupby("Código CE").size()
             g2.caption(f"{len(por_ce2)} CE tienen al menos una subcategoría en nivel 4 (promedio "
                        f"{por_ce2.mean():.1f} por CE).")
             g1, g2 = st.columns(2)
             graficos_textos(alt, f2_l, {"Palabras de la práctica": "Práctica que explica el resultado",
                                         "Palabras de «cómo se sostiene»": "Cómo se sostiene sin acompañamiento"},
-                            orden_sub, "buenas prácticas", g1, g2)
+                            orden_sub, "buenas prácticas", g1, g2, ayudas=("f2_vacias", "f2_palabras"))
         else:
             st.caption("No hay subcategorías en nivel 4 en la tabla F.2 de los archivos analizados (o los archivos no "
                        "tienen los resultados calculados).")
         sub = resumen_subcategorias(m_l, c_l, f_l, f2_l, por_ind_cons)
         with st.expander("Estadística por subcategoría (tabla)"):
+            explicacion("an_sub")
             tabla_xlsx(sub, "Por subcategoría", "por_subcategoria")
 
     hojas = {"Índice por CE": vista, "Líderes de calidad": lideres,
