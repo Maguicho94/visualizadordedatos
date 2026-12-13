@@ -2771,7 +2771,83 @@ def detalle_antes_despues(ad, con_hoja=True):
         t[col] = pd.to_numeric(t[col], errors="coerce").astype("Int64")   # sin decimales aunque falte una revisión
     return t
 
-def excel_supervision(registro, ult, ad, por_ce, por_ind, matriz, avance):
+# Vistas de inconsistencias por CE e indicador (inicial vs corregida), a partir del registro del Google Sheet ---------
+COLORES_REVISION = {"Inicial": "#ED7D31", "Corregida": "#1F4E79"}
+COL_LISTA = {"Inicial": "Indicadores con inconsistencia (inicial)", "Corregida": "Indicadores con inconsistencia (corregida)"}
+COL_N = {"Inicial": "N.º inconsistentes (inicial)", "Corregida": "N.º inconsistentes (corregida)"}
+
+def inconsistencias_por_ce(ad):
+    """Una fila por CE: qué indicadores quedaron inconsistentes en la inicial y en la corregida, y el resultado.
+    Ordenada de más a menos pendientes (los de la corregida si existe; si no, los de la inicial)."""
+    cols = ["Código CE", "Centro escolar", COL_LISTA["Inicial"], COL_N["Inicial"], COL_LISTA["Corregida"],
+            COL_N["Corregida"], "Resueltos", "Persisten", "Nuevos"]
+    filas = []
+    for cod, g in ad.groupby("codigo_ce"):
+        g = g.sort_values("indicador", key=lambda s: s.map(orden_indicador))
+        fila = {"Código CE": cod, "Centro escolar": g["nombre_ce"].iloc[0]}
+        for tipo, sufijo, falta in (("Inicial", "ini", "Falta inicial"), ("Corregida", "cor", "Falta corregida")):
+            estado = g[f"estado_{sufijo}"]
+            mal = g.loc[estado == "Inconsistente", "indicador"].tolist()
+            hay = estado.notna().any()
+            fila[COL_LISTA[tipo]] = (", ".join(mal) or "Ninguno") if hay else falta
+            fila[COL_N[tipo]] = len(mal) if hay else None
+        r = g["resultado"]
+        fila.update({"Resueltos": int((r == "Resuelta").sum()), "Persisten": int((r == "Persiste").sum()),
+                     "Nuevos": int((r == "Nueva inconsistencia").sum())})
+        filas.append(fila)
+    df = pd.DataFrame(filas, columns=cols)
+    for c in COL_N.values():
+        df[c] = df[c].astype("Int64")
+    pend = df[COL_N["Corregida"]].fillna(df[COL_N["Inicial"]]).fillna(0).astype(int)
+    return (df.assign(_p=pend, _l=df["Código CE"].str.len())
+            .sort_values(["_p", "_l", "Código CE"], ascending=[False, True, True])
+            .drop(columns=["_p", "_l"]).reset_index(drop=True))
+
+def grafico_antes_despues_ce(alt, tabla):
+    """Puntos unidos por una línea: indicadores con inconsistencia en la inicial (naranja) y en la corregida (azul).
+    Solo CE con al menos una inconsistencia en alguna de las dos; devuelve None si no hay ninguno."""
+    d = tabla[(tabla[COL_N["Inicial"]].fillna(0) + tabla[COL_N["Corregida"]].fillna(0)) > 0]
+    if d.empty:
+        return None
+    d = d.assign(CE=[etiqueta_ce(c, n) for c, n in zip(d["Código CE"], d["Centro escolar"])])
+    orden_ce = d["CE"].tolist()
+    largo = pd.DataFrame([{"CE": f["CE"], "Revisión": tipo, "n": int(f[COL_N[tipo]]), "Indicadores": f[COL_LISTA[tipo]]}
+                          for _, f in d.iterrows() for tipo in COLORES_REVISION if pd.notna(f[COL_N[tipo]])])
+    ambos = d.dropna(subset=[COL_N["Inicial"], COL_N["Corregida"]])
+    ambos = pd.DataFrame({"CE": ambos["CE"], "ini": ambos[COL_N["Inicial"]].astype(int),
+                          "cor": ambos[COL_N["Corregida"]].astype(int)})
+    y = alt.Y("CE:N", sort=orden_ce, title=None, axis=alt.Axis(labelLimit=260))
+    x_titulo = "Indicadores con inconsistencia"
+    linea = alt.Chart(ambos).mark_rule(color="#BFBFBF", strokeWidth=3).encode(
+        x=alt.X("ini:Q", title=x_titulo), x2="cor:Q", y=y)
+    puntos = alt.Chart(largo).mark_circle(size=150, opacity=1).encode(
+        x=alt.X("n:Q", title=x_titulo, axis=alt.Axis(tickMinStep=1, format="d")), y=y,
+        color=alt.Color("Revisión:N", title=None, legend=alt.Legend(orient="bottom"),
+                        scale=alt.Scale(domain=list(COLORES_REVISION), range=list(COLORES_REVISION.values()))),
+        order=alt.Order("Revisión:N", sort="descending"),          # la corregida se dibuja encima de la inicial
+        tooltip=["CE", "Revisión", alt.Tooltip("n:Q", title=x_titulo), "Indicadores"])
+    return (linea + puntos).properties(
+        height=ALTO_FILA_MAPA * len(orden_ce), autosize=alt.AutoSizeParams(type="fit-x", contains="padding"))
+
+def grafico_por_indicador(alt, por_ind, orden):
+    """Barras agrupadas por indicador: cuántos CE lo tenían inconsistente en la inicial y cuántos en la corregida."""
+    largo = pd.DataFrame([{"Indicador": f["Indicador"], "Revisión": tipo,
+                           "CE": int(f[f"CE con inconsistencia ({tipo.lower()})"]),
+                           "Con revisión": int(f[f"CE con revisión {tipo.lower()}"]),
+                           "%": f[f"% CE con inconsistencia ({tipo.lower()})"]}
+                          for _, f in por_ind.iterrows() for tipo in COLORES_REVISION])
+    return alt.Chart(largo).mark_bar().encode(
+        x=alt.X("Indicador:N", sort=orden, title=None, axis=alt.Axis(labelAngle=-45)),
+        xOffset=alt.XOffset("Revisión:N", sort=list(COLORES_REVISION)),
+        y=alt.Y("CE:Q", title="CE con inconsistencia", axis=alt.Axis(tickMinStep=1, format="d")),
+        color=alt.Color("Revisión:N", title=None, legend=alt.Legend(orient="bottom"),
+                        scale=alt.Scale(domain=list(COLORES_REVISION), range=list(COLORES_REVISION.values()))),
+        tooltip=["Indicador", "Revisión", alt.Tooltip("CE:Q", title="CE con inconsistencia"),
+                 alt.Tooltip("Con revisión:Q", title="CE con esta revisión registrada"),
+                 alt.Tooltip("%:Q", title="% de CE con inconsistencia", format=".1f")]
+    ).properties(height=280)
+
+def excel_supervision(registro, ult, ad, por_ce, por_ind, matriz, avance, incons=None):
     """Libro Excel con el avance, los resúmenes, el antes/después, la matriz, el registro completo y un gráfico."""
     from openpyxl.chart import BarChart, Reference
     from openpyxl.styles import Font, PatternFill, Alignment
@@ -2780,6 +2856,8 @@ def excel_supervision(registro, ult, ad, por_ce, por_ind, matriz, avance):
     with pd.ExcelWriter(buf, engine="openpyxl") as w:
         avance.to_excel(w, sheet_name="Avance por CE", index=False)
         por_ce.to_excel(w, sheet_name="Resumen por CE", index=False)
+        if incons is not None:
+            incons.to_excel(w, sheet_name="Inconsistencias por CE", index=False)
         por_ind.to_excel(w, sheet_name="Resumen por indicador", index=False)
         salida.to_excel(w, sheet_name="Antes y después", index=False)
         matriz.to_excel(w, sheet_name="Matriz CE x indicador")
@@ -2807,7 +2885,7 @@ def excel_supervision(registro, ult, ad, por_ce, por_ind, matriz, avance):
 
 # Explicación para el equipo de supervisión (recuadro desplegable al inicio de cada pestaña) -----------------
 EXPLICACION_REGISTRO = """
-**¿De dónde salen los datos?** Cada vez que un líder de calidad carga en «Revisión del CE» el archivo de Indicadores y la
+**¿De dónde salen los datos?** Cada vez que un revisor carga en «Revisión del CE» el archivo de Indicadores y la
 autoevaluación de un Centro Escolar y pulsa **«💾 Registrar revisión inicial / corregida»**, la página guarda una fila por
 cada indicador (hoja) que pudo comparar, con su estado, cuántos datos fallaron, el detalle, la fecha y el correo de quien
 registró. Si un CE no aparece aquí es porque nadie pulsó ese botón para él.
@@ -2830,6 +2908,12 @@ los horarios antes de registrar. Los datos sin referencia para comparar no cuent
 - **Antes y después** de cada CE e indicador: **Resuelta** (inconsistente en la inicial y correcto en la corregida),
   **Persiste** (inconsistente en ambas), **Nueva inconsistencia** (correcto en la inicial e inconsistente en la corregida),
   **Correcto en ambas**, y **Sin revisión corregida** cuando aún falta registrar la corregida.
+- **Antes y después por CE:** por cada CE con alguna inconsistencia, cuántos indicadores la tenían en la inicial
+  (punto naranja) y cuántos en la corregida (punto azul).
+- **Indicadores con inconsistencia por CE:** la lista de indicadores inconsistentes de cada CE en la inicial y en la
+  corregida, con cuántos se resolvieron, persisten o son nuevos.
+- **Indicadores con inconsistencia: inicial vs corregida:** por indicador, cuántos CE lo tenían inconsistente en cada
+  revisión.
 - **Mapa por CE e indicador:** un cuadro por CE e indicador con el color de ese resultado, ordenado de más a menos pendientes.
 - **Resumen por indicador:** el % de CE con inconsistencia se calcula solo sobre los CE que ya tienen esa revisión
   registrada.
@@ -2967,6 +3051,34 @@ def mostrar_registro_revisiones():
     k[5].metric("⏳ Sin corregida", int(r.get("Sin revisión corregida", 0)))
 
     orden = sorted(ult["indicador"].unique(), key=orden_indicador)
+    incons = inconsistencias_por_ce(ad)
+
+    # Antes y después por CE (puntos unidos) ------------------------------------------------------------
+    st.markdown("<div class='interes-titulo'>Antes y después por CE</div>", unsafe_allow_html=True)
+    graf = grafico_antes_despues_ce(alt, incons)
+    if graf is None:
+        st.caption("Ningún CE tiene indicadores con inconsistencia.")
+    else:
+        st.altair_chart(graf, use_container_width=True)
+        n_sin = int(((incons[COL_N["Inicial"]].fillna(0) + incons[COL_N["Corregida"]].fillna(0)) == 0).sum())
+        st.caption("Cada fila es un CE: el punto naranja indica cuántos indicadores tenían inconsistencia en la revisión "
+                   "inicial y el azul cuántos quedan en la corregida; la línea gris es el avance. Si solo se ve el punto "
+                   "naranja, falta registrar la corregida; si solo se ve el azul, el número no cambió. Ordenado de más a "
+                   "menos pendientes." + (f" No se muestran {n_sin} CE sin inconsistencias." if n_sin else ""))
+
+    # Tabla: qué indicadores fallan en cada CE --------------------------------------------------------
+    st.markdown("<div class='interes-titulo'>Indicadores con inconsistencia por CE</div>", unsafe_allow_html=True)
+    st.dataframe(incons, use_container_width=True, hide_index=True)
+    st.caption("Indica qué solicitarle a cada CE: los indicadores de la columna «corregida» siguen pendientes. "
+               "«Falta corregida» = aún no se registra la autoevaluación corregida.")
+
+    # Barras por indicador: inicial vs corregida ------------------------------------------------------
+    st.markdown("<div class='interes-titulo'>Indicadores con inconsistencia: inicial vs corregida</div>",
+                unsafe_allow_html=True)
+    st.altair_chart(grafico_por_indicador(alt, por_ind, orden), use_container_width=True)
+    st.caption("Número de CE con el indicador inconsistente en cada revisión: muestra qué indicadores les cuestan más a "
+               "los CE. Mientras pocos CE tengan la corregida registrada, la barra azul será baja aunque no haya mejora; "
+               "el % sobre los CE con esa revisión aparece al pasar el cursor.")
 
     # Mapa de calor CE × indicador -------------------------------------------------------------------
     st.markdown("<div class='interes-titulo'>Mapa por CE e indicador</div>", unsafe_allow_html=True)
@@ -3014,7 +3126,7 @@ def mostrar_registro_revisiones():
         st.caption("Una fila por CE e indicador con el último registro inicial y corregido: estados, resultado, cuántos "
                    "datos inconsistentes hubo, fecha, correo de quien registró cada revisión y el detalle.")
         st.dataframe(detalle_antes_despues(ad, con_hoja=False), use_container_width=True, hide_index=True)
-    st.download_button("Exportar a Excel", excel_supervision(registro, ult, ad, por_ce, por_ind, matriz, avance),
+    st.download_button("Exportar a Excel", excel_supervision(registro, ult, ad, por_ce, por_ind, matriz, avance, incons),
                        f"supervision_autoevaluacion_{dt.datetime.now(ZONA_HORARIA):%Y%m%d_%H%M}.xlsx",
                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                        icon=":material/download:", type="primary")
