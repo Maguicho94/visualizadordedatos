@@ -2806,7 +2806,7 @@ def excel_supervision(registro, ult, ad, por_ce, por_ind, matriz, avance):
 
 # Explicación para el equipo de supervisión (recuadro desplegable al inicio de cada pestaña) -----------------
 EXPLICACION_REGISTRO = """
-**¿De dónde salen los datos?** Cada vez que un revisor carga en «Revisión del CE» el archivo de Indicadores y la
+**¿De dónde salen los datos?** Cada vez que un líder de calidad carga en «Revisión del CE» el archivo de Indicadores y la
 autoevaluación de un Centro Escolar y pulsa **«💾 Registrar revisión inicial / corregida»**, la página guarda una fila por
 cada indicador (hoja) que pudo comparar, con su estado, cuántos datos fallaron, el detalle, la fecha y el correo de quien
 registró. Si un CE no aparece aquí es porque nadie pulsó ese botón para él.
