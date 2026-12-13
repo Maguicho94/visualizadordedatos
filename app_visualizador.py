@@ -2804,6 +2804,78 @@ def excel_supervision(registro, ult, ad, por_ce, por_ind, matriz, avance):
             hoja.add_chart(graf, f"{get_column_letter(len(columnas) + 2)}2")
     return buf.getvalue()
 
+# Explicación para el equipo de supervisión (recuadro desplegable al inicio de cada pestaña) -----------------
+EXPLICACION_REGISTRO = """
+**¿De dónde salen los datos?** Cada vez que un revisor carga en «Revisión del CE» el archivo de Indicadores y la
+autoevaluación de un Centro Escolar y pulsa **«💾 Registrar revisión inicial / corregida»**, la página guarda una fila por
+cada indicador (hoja) que pudo comparar, con su estado, cuántos datos fallaron, el detalle, la fecha y el correo de quien
+registró. Si un CE no aparece aquí es porque nadie pulsó ese botón para él.
+
+**¿Cuándo un indicador queda «Correcto» o «Inconsistente»?** Para cada indicador se comparan sus datos de interés:
+- lo que el equipo directivo escribió en la hoja «Datos de métricas» de la autoevaluación contra el archivo de
+  **Indicadores** del CE y contra el **Consolidado**;
+- el archivo de Indicadores contra el Consolidado (si el CE no aparece en el consolidado, también cuenta como inconsistencia).
+
+Basta un dato distinto para que el indicador quede **Inconsistente**; si todos coinciden queda **Correcto**. Diferencias que
+**no** cuentan como error: porcentajes que difieren hasta 0.05 puntos por el redondeo de la autoevaluación; en C5.4, horas
+que la autoevaluación redondeó al entero (8.5 guardado como 9); y celdas en blanco cuando Indicadores dice «Dato no
+disponible». La hoja C4.2 se compara con el resultado de la comparación de horarios Director vs TGE, solo si el revisor subió
+los horarios antes de registrar. Los datos sin referencia para comparar no cuentan.
+
+**¿Qué se muestra?**
+- **Avance del registro:** los CE del consolidado según tengan revisión inicial, corregida, ambas o ninguna.
+- Si un CE se registró varias veces con el mismo tipo, se usa **el registro más reciente** de ese tipo.
+- **Indicadores correctos (inicial / corregida):** % de filas «Correcto» entre todos los indicadores registrados.
+- **Antes y después** de cada CE e indicador: **Resuelta** (inconsistente en la inicial y correcto en la corregida),
+  **Persiste** (inconsistente en ambas), **Nueva inconsistencia** (correcto en la inicial e inconsistente en la corregida),
+  **Correcto en ambas**, y **Sin revisión corregida** cuando aún falta registrar la corregida.
+- **Mapa por CE e indicador:** un cuadro por CE e indicador con el color de ese resultado, ordenado de más a menos pendientes.
+- **Resumen por indicador:** el % de CE con inconsistencia se calcula solo sobre los CE que ya tienen esa revisión
+  registrada.
+"""
+
+EXPLICACION_ANALISIS = """
+**¿Qué archivos se analizan?** La **primera** autoevaluación de cada CE cargada como «Inicial» en «Revisión del CE»
+(la entrega original de la semana de formación). Al cargarla, la página guarda automáticamente su **perfil de llenado**:
+qué campos se llenaron y cuántas palabras tiene cada texto, no el archivo. Las cargas posteriores y las «Corregida» no la
+reemplazan. También se pueden subir archivos aquí (.xlsx o .zip) para analizarlos sin guardarlos.
+
+**¿Qué mide?** Si los campos que el instrumento pide completar están llenos y cuánto se escribió. **No revisa si los
+datos son correctos**; eso se ve en «Datos de métricas consistentes», que viene de la pestaña «Registro de revisiones».
+
+**Puntaje de llenado de cada hoja** (0–100 = % de campos requeridos llenos):
+- **A. Datos generales:** todos los campos menos Subdirector(a). El índice global del año anterior solo cuenta si no es la
+  primera autoevaluación del CE.
+- **B. Equipo:** nombre, cargo y categorías a cargo de cada integrante anotado. Sin integrantes, el puntaje es 0.
+- **Datos de métricas:** cada subcategoría con su estado del dato elegido y, si es «Con dato», con todos sus valores de
+  entrada escritos.
+- **C Matriz:** evidencia escrita y prioridad elegida en cada subcategoría valorada (las N/A no cuentan).
+- **F.1 Brechas priorizadas:** causa principal y posibles acciones escritas en cada brecha (subcategorías en nivel 1 y 2).
+- **F.2 Buenas prácticas:** práctica y cómo se sostiene escritas en cada subcategoría en nivel 4.
+
+F.1 y F.2 se llenan solas según los niveles, así que si el CE no tiene filas en esa tabla, no cuenta.
+
+**Índice de efectividad del CE:** el promedio de los puntajes de las hojas que le aplican. Niveles: **Completo** 90–100,
+**Casi completo** 70–89, **Incompleto** 50–69, **Muy incompleto** menos de 50.
+
+**Palabras escritas:** se cuentan las palabras de cada celda de texto; una celda vacía tiene 0 palabras. Los promedios y
+diagramas de caja de palabras usan solo las celdas con texto.
+
+**Líderes de calidad:** la programación de visitas indica qué pareja apoyó a cada CE. Cada CE cuenta para los dos líderes
+de la pareja.
+- **Índice promedio (CE con archivo):** el promedio del índice de los CE del líder que tienen autoevaluación analizada.
+- **Índice promedio (asignados; sin archivo = 0):** el mismo promedio, pero los CE sin autoevaluación cuentan como 0.
+
+**Datos de métricas consistentes:** el % de indicadores «Correcto» en la **primera** revisión inicial registrada del CE en
+«Registro de revisiones» (vacío si el CE no se ha registrado).
+
+Los filtros de pareja y de líder cambian todos los gráficos y tablas de esta pestaña.
+"""
+
+def mostrar_explicacion(texto):
+    with st.expander("ℹ️ ¿Cómo se obtienen estos resultados?"):
+        st.markdown(texto)
+
 def mostrar_supervision():
     """Dos pestañas: el registro de revisiones (antes y después) y el análisis exhaustivo de la etapa inicial."""
     registro, analisis = st.tabs(["📋 Registro de revisiones", f"🔎 {TITULO_ANALISIS}"])
@@ -2819,6 +2891,7 @@ def mostrar_registro_revisiones():
                 "Antes = autoevaluación inicial (con posibles inconsistencias). Después = autoevaluación corregida "
                 "por el equipo directivo. Se usa el registro más reciente de cada CE y tipo.</div>",
                 unsafe_allow_html=True)
+    mostrar_explicacion(EXPLICACION_REGISTRO)
     if not registro_configurado():
         st.error("El registro aún no está configurado: agregue registro_url y registro_token en los *Secrets* de la "
                  "app (vea el archivo `secrets_ejemplo.toml`).")
@@ -3452,6 +3525,7 @@ def mostrar_analisis_exhaustivo():
                 "de la muestra, el índice de efectividad de cada CE y el desempeño de las parejas de líderes de calidad "
                 "que apoyaron el llenado. El proceso se realizó el miércoles 16 y el jueves 17 de diciembre (semana de "
                 "formación).</div>", unsafe_allow_html=True)
+    mostrar_explicacion(EXPLICACION_ANALISIS)
 
     # Fuentes ------------------------------------------------------------------------------------------
     perfiles, aviso_registro = {}, ""
