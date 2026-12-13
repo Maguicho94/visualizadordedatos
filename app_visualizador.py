@@ -2959,9 +2959,10 @@ facilitadores y apoyos, p. ej. AC-01) capacitó a cada CE. Cada CE cuenta para t
 
 Los filtros de grupo de capacitación y de líder cambian todos los gráficos y tablas de esta pestaña.
 
-**Cuadros de la sección 6 (C Matriz):** bajo los gráficos de nivel y de prioridad hay dos cuadros: cuántos CE hay en cada
-nivel (o prioridad) por subcategoría, y la lista de esos CE con su grupo de capacitación y sus líderes de calidad. Sus
-propios filtros (subcategoría, nivel o prioridad, grupo y líder) solo cambian esos cuadros. Cada tabla se descarga en
+**Cuadros de las secciones 5 (Datos de métricas) y 6 (C Matriz):** bajo cada gráfico hay dos cuadros: cuántos CE hay
+en cada categoría del gráfico (estado del dato, métrica completa o incompleta, consistencia, nivel o prioridad) por
+subcategoría, y la lista de esos CE con su grupo de capacitación y sus líderes de calidad. Sus propios filtros
+(subcategoría, categoría, grupo y líder) solo cambian esos cuadros. Cada tabla se descarga en
 Excel (.xlsx) con el botón que tiene debajo.
 """
 
@@ -3402,22 +3403,26 @@ def tablas_analisis(perfiles, programacion, consistencia):
     return (ce, *largas)
 
 def consistencia_inicial():
-    """({código: % de indicadores correctos}, {indicador: % de CE correctos}) de la PRIMERA revisión inicial
-    registrada de cada CE (igual que los perfiles de llenado: la entrega original)."""
+    """({código: % de indicadores correctos}, {indicador: % de CE correctos}, detalle por CE e indicador) de la
+    PRIMERA revisión inicial registrada de cada CE (igual que los perfiles de llenado: la entrega original)."""
     try:
         reg = leer_registro()
     except Exception:
-        return {}, pd.DataFrame()
+        return {}, pd.DataFrame(), pd.DataFrame()
     ini = reg[reg["tipo_revision"] == "Inicial"] if len(reg) else reg
     if ini.empty:
-        return {}, pd.DataFrame()
+        return {}, pd.DataFrame(), pd.DataFrame()
     primeros = ini.groupby("codigo_ce")["registro_id"].min()      # registro_id termina en fecha y hora
     ini = ini[ini["registro_id"].isin(primeros.values)]
     por_ce = (ini.assign(ok=ini["estado"] == "Correcto").groupby("codigo_ce")["ok"].mean() * 100).round(1)
     por_ind = (ini.assign(ok=ini["estado"] == "Correcto").groupby("indicador")
                .agg(CE=("codigo_ce", "nunique"), pct=("ok", "mean")).reset_index())
     por_ind["% de CE con datos consistentes"] = (por_ind.pop("pct") * 100).round(1)
-    return por_ce.to_dict(), por_ind.rename(columns={"indicador": "Subcategoría", "CE": "CE revisados"})
+    detalle = pd.DataFrame({"Código CE": ini["codigo_ce"].astype(str), "Centro escolar": ini["nombre_ce"],
+                            "Subcategoría": ini["indicador"],
+                            "Consistencia": ini["estado"].where(ini["estado"] == "Correcto", "Inconsistente")})
+    return (por_ce.to_dict(), por_ind.rename(columns={"indicador": "Subcategoría", "CE": "CE revisados"}),
+            detalle.drop_duplicates(["Código CE", "Subcategoría"]))
 
 def resumen_lideres(ce):
     """Una fila por líder de calidad con los CE que apoyó y el índice de efectividad de esos CE."""
@@ -3525,7 +3530,7 @@ def tabla_xlsx(df, nombre, clave, donde=st, **opciones):
                            f"{nombre}_{dt.datetime.now(ZONA_HORARIA):%Y%m%d_%H%M}.xlsx", MIME_XLSX,
                            icon=":material/download:", key=f"dl_{clave}", on_click="ignore")
 
-def cuadros_ce_por_categoria(c_l, ce, columna, categorias, orden_sub, clave, extra=()):
+def cuadros_ce_por_categoria(c_l, ce, columna, categorias, orden_sub, clave, extra=(), etiqueta=None):
     """Cuadros bajo un gráfico de la C Matriz: (1) cuántos CE hay en cada categoría (nivel o prioridad) por
     subcategoría y (2) qué CE son, con su grupo de capacitación y sus líderes de calidad. Los filtros cambian ambos."""
     info = ce[["Código CE", COL_GRUPO, "Líderes de calidad"]].drop_duplicates("Código CE")
@@ -3562,9 +3567,10 @@ def cuadros_ce_por_categoria(c_l, ce, columna, categorias, orden_sub, clave, ext
     conteo.columns = [f"{columna} {c}" if columna == "Nivel" else str(c) for c in conteo.columns]
     conteo = conteo.assign(**{"Total de CE": conteo.sum(axis=1)}).reset_index()
     conteo.columns.name = None
-    st.markdown(f"**Cuántos CE hay en cada {columna.lower()}, por subcategoría**")
+    etiqueta = etiqueta or columna.lower()
+    st.markdown(f"**Cuántos CE hay en cada {etiqueta}, por subcategoría**")
     tabla_xlsx(conteo, f"Conteo {columna}", f"{clave}_conteo")
-    st.markdown(f"**Centros Escolares por subcategoría y {columna.lower()}** · {len(t)} filas · "
+    st.markdown(f"**Centros Escolares por subcategoría y {etiqueta}** · {len(t)} filas · "
                 f"{t['Código CE'].nunique()} CE")
     tabla_xlsx(t, f"CE por {columna}", f"{clave}_detalle", height=420)
 
@@ -3749,7 +3755,7 @@ def mostrar_analisis_exhaustivo():
     if not perfiles and not programacion:
         st.info("Aún no hay autoevaluaciones para analizar.")
         return
-    consistencia, por_ind_cons = consistencia_inicial()
+    consistencia, por_ind_cons, det_cons = consistencia_inicial()
     ce, a_l, b_l, m_l, c_l, f_l, f2_l = tablas_analisis(perfiles, programacion, consistencia)
 
     # Filtros --------------------------------------------------------------------------------------------
@@ -3767,6 +3773,11 @@ def mostrar_analisis_exhaustivo():
     codigos = set(ce["Código CE"])
     a_l, b_l, m_l, c_l, f_l, f2_l = [t[t["Código CE"].isin(codigos)] if len(t) else t
                                      for t in (a_l, b_l, m_l, c_l, f_l, f2_l)]
+    if (grupo or lider) and len(det_cons):
+        det_cons = det_cons[det_cons["Código CE"].isin(codigos)]
+        por_ind_cons = (det_cons.assign(ok=det_cons["Consistencia"] == "Correcto").groupby("Subcategoría")
+                        .agg(**{"CE revisados": ("Código CE", "nunique"), "pct": ("ok", "mean")}).reset_index())
+        por_ind_cons["% de CE con datos consistentes"] = (por_ind_cons.pop("pct") * 100).round(1)
     con = ce[ce["Índice de efectividad"].notna()]
     orden_sub = sorted(set(c_l.get("Subcategoría", [])) | set(m_l.get("Subcategoría", [])), key=orden_indicador)
 
@@ -3904,6 +3915,18 @@ def mostrar_analisis_exhaustivo():
             g2.markdown("**Métricas completas** (estado elegido y, con dato, todos los valores de entrada)")
             g2.altair_chart(barra_porcentaje(alt, pm, "% de CE con la métrica completa", "Subcategoría", "% de CE",
                                              orden=orden_sub, alto_fila=22), use_container_width=True)
+            with st.expander("📋 Cuadros: CE por estado del dato en cada subcategoría (con grupo y líderes de "
+                             "calidad)", expanded=True):
+                cuadros_ce_por_categoria(m_l, ce, "Estado del dato", list(COLORES_ESTADO_M), orden_sub, "m_estado",
+                                         extra=("Valores de entrada", "Valores llenos"), etiqueta="estado del dato")
+            with st.expander("📋 Cuadros: CE con la métrica completa o incompleta en cada subcategoría (con grupo y "
+                             "líderes de calidad)", expanded=True):
+                st.caption("Completa = estado del dato elegido y, si es «Con dato», todos los valores de entrada "
+                           "escritos.")
+                m_c = m_l.assign(**{"Métrica": m_l["Completa"].map({1: "Completa", 0: "Incompleta"})})
+                cuadros_ce_por_categoria(m_c, ce, "Métrica", ["Completa", "Incompleta"], orden_sub, "m_completa",
+                                         extra=("Estado del dato", "Valores de entrada", "Valores llenos"),
+                                         etiqueta="situación (métrica completa o incompleta)")
         if len(por_ind_cons):
             pc = por_ind_cons[por_ind_cons["Subcategoría"].isin(orden_sub)] if orden_sub else por_ind_cons
             st.markdown("**Consistencia con el archivo de Indicadores** (revisión inicial registrada en la página)")
@@ -3912,8 +3935,17 @@ def mostrar_analisis_exhaustivo():
                                              color="#548235", tooltip=["Subcategoría", "CE revisados",
                                                                        alt.Tooltip("% de CE con datos consistentes:Q", format=".1f")]),
                             use_container_width=True)
+            with st.expander("📋 Cuadros: CE con datos consistentes o inconsistentes en cada subcategoría (con grupo "
+                             "y líderes de calidad)", expanded=True):
+                st.caption("Según la primera revisión inicial registrada de cada CE en «Registro de revisiones».")
+                dc = det_cons[det_cons["Subcategoría"].isin(pc["Subcategoría"])]
+                cuadros_ce_por_categoria(dc, ce, "Consistencia", ["Correcto", "Inconsistente"],
+                                         sorted(pc["Subcategoría"], key=orden_indicador), "m_consistencia",
+                                         etiqueta="resultado de consistencia (correcto o inconsistente)")
         else:
-            st.caption("La consistencia de los datos de métricas aparece cuando hay revisiones iniciales registradas "
+            st.caption("Ningún CE del grupo o líder elegido tiene revisión inicial registrada, así que no hay datos de "
+                       "consistencia." if grupo or lider else
+                       "La consistencia de los datos de métricas aparece cuando hay revisiones iniciales registradas "
                        "(pestaña «Registro de revisiones»).")
 
         # 6) C Matriz ------------------------------------------------------------------------------------
