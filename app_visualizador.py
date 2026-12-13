@@ -88,6 +88,8 @@ DATOS_INTERES = {
 #   "escala": 100 si el archivo del CE guarda el porcentaje como 82.69 y la autoevaluación como 0.8269.
 #   "pct": True si los datos de la autoevaluación son porcentajes guardados como fracción (se muestran con %).
 #   "horarios": True -> se compara con el resultado de la comparación de horarios (hoja C4.2).
+#   "entero": True si la celda de la autoevaluación tiene formato sin decimales y guarda el dato redondeado
+#             (p. ej. 8.5 horas quedan como 9): se acepta como concordante el entero más cercano a la referencia.
 MAPA_AUTOEVALUACION = {
     "C1.1": {"celdas": ["C3", "D3", "E3", "F3", "G3", "H3"], "escala": 100, "pct": True},
     "C1.2": {"celdas": ["S4", "T4"]},
@@ -104,7 +106,7 @@ MAPA_AUTOEVALUACION = {
     "C4.3": {"celdas": ["F4", "D4"], "escala": 100, "pct": True},   # Matemáticas · Lenguaje (orden invertido)
     "C5.2": {"celdas": ["C5", None, "F5", "H5", "J5", "L5", "N5"]},  # TEACH inicial · may (no hay) · jun … oct
     "C5.3": {"celdas": ["D5", "C5"]},                  # con retroalimentación · total (orden invertido)
-    "C5.4": {"celdas": ["J2", "K2", "L2"]},
+    "C5.4": {"celdas": ["J2", "K2", "L2"], "entero": True},   # la autoevaluación redondea las horas (8.5 -> 9)
     "C5.5": {"celdas": ["F5", "E5"]},                  # ejecutadas · totales (orden invertido)
     "C5.6": {"celdas": [None, "D4"]},                  # con seguimiento (dato del Director) · total
     "C6.1": {"celdas": ["G2", "F2"]},                  # días con internet · días monitoreados
@@ -582,9 +584,10 @@ TEXTOS_SIN_DATO = {"dato no disponible"}
 def es_sin_dato(v):
     return isinstance(v, str) and " ".join(quitar_acentos(v).split()) in TEXTOS_SIN_DATO
 
-def estado_autoevaluacion(va, ref, escala, pct=False):
+def estado_autoevaluacion(va, ref, escala, pct=False, entero=False):
     """Compara un dato de la autoevaluación con su referencia (tipo, valor).
     Con pct=True (porcentajes) tolera hasta ±0.05 puntos porcentuales por el redondeo de la autoevaluación.
+    Con entero=True acepta un número entero que difiera hasta 0.5 de la referencia (el formato de la celda lo redondeó).
     Estados: ok | dif | sin_dato | falta_auto | ref_vacia | sin_ref | no_cargado | no_encontrado."""
     tipo, vr = ref
     if tipo != "valor":
@@ -599,6 +602,8 @@ def estado_autoevaluacion(va, ref, escala, pct=False):
     if es_numero(va) and es_numero(vr):
         vr = vr / escala
         tolerancia = TOLERANCIA_PCT if pct else 5.1e-5 * max(1, abs(vr))   # conteos: redondeo a 4 decimales
+        if entero and float(va).is_integer():
+            tolerancia = max(tolerancia, 0.5 + 1e-9)    # 8.5 escrito y guardado como 9 (o como 8)
         return "ok" if abs(va - vr) <= tolerancia else "dif"
     return "ok" if valores_iguales(va, vr) else "dif"
 
@@ -639,9 +644,9 @@ def comparar_autoevaluacion(libro, auto, consolidado, horarios):
                         ref_c = ("no_encontrado", None)
                     else:
                         ref_c = ("valor", valor_tabla(tabla, pos, fila_con, f, c))
-            pct = bool(conf.get("pct"))
-            filas.append((etiqueta, va, celda, ref_a, estado_autoevaluacion(va, ref_a, escala, pct),
-                          ref_c, estado_autoevaluacion(va, ref_c, escala, pct)))
+            pct, entero = bool(conf.get("pct")), bool(conf.get("entero"))
+            filas.append((etiqueta, va, celda, ref_a, estado_autoevaluacion(va, ref_a, escala, pct, entero),
+                          ref_c, estado_autoevaluacion(va, ref_c, escala, pct, entero)))
         resultado[cod] = {"hoja": nombre_hoja, "titulo": ind["titulo"], "estado_dato": ind["estado"],
                           "resultado": ind["resultado"], "conf": conf, "filas": filas}
     return resultado
