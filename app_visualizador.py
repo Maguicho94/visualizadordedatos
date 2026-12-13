@@ -579,7 +579,8 @@ TOLERANCIA_PCT = 0.0005 + 1e-9                         # 0.05 % expresado como f
 
 # Textos con los que Indicadores/Consolidado indican que no hay dato: si la autoevaluación dejó la celda en
 # blanco, se toma como respuesta concordante (p. ej. hoja 5.5 Ejecución del plan de mejoramiento).
-TEXTOS_SIN_DATO = {"dato no disponible"}
+# También un guion solo («—», «–» o «-»), que es como algunas hojas marcan la celda sin dato (p. ej. CE 13663, hoja 5.5).
+TEXTOS_SIN_DATO = {"dato no disponible", "—", "–", "-"}
 
 def es_sin_dato(v):
     return isinstance(v, str) and " ".join(quitar_acentos(v).split()) in TEXTOS_SIN_DATO
@@ -1565,7 +1566,7 @@ def verificacion_resumen(verif, nombre_hoja, comparacion=None):
             auto_mal = ESTADOS_AUTO[ea][1] == "dif"
             clase_a = "v-dif" if auto_mal else ("v-ok" if ea == "ok" else "v-nd")
             if ra[0] == "valor":
-                correcto = ("dejar en blanco (Dato no disponible)" if es_sin_dato(ra[1])
+                correcto = ("dejar en blanco (sin dato)" if es_sin_dato(ra[1])
                             else texto_auto(ra[1], conf, True))
         if e == "dif":                                   # Indicadores y Consolidado no coinciden entre sí
             resultado = "⚠️ Indicadores y Consolidado no coinciden: confirme cuál es el dato correcto"
@@ -2819,7 +2820,7 @@ registró. Si un CE no aparece aquí es porque nadie pulsó ese botón para él.
 Basta un dato distinto para que el indicador quede **Inconsistente**; si todos coinciden queda **Correcto**. Diferencias que
 **no** cuentan como error: porcentajes que difieren hasta 0.05 puntos por el redondeo de la autoevaluación; en C5.4, horas
 que la autoevaluación redondeó al entero (8.5 guardado como 9); y celdas en blanco cuando Indicadores dice «Dato no
-disponible». La hoja C4.2 se compara con el resultado de la comparación de horarios Director vs TGE, solo si el revisor subió
+disponible» o solo tiene un guion «—». La hoja C4.2 se compara con el resultado de la comparación de horarios Director vs TGE, solo si el revisor subió
 los horarios antes de registrar. Los datos sin referencia para comparar no cuentan.
 
 **¿Qué se muestra?**
