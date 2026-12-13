@@ -2960,7 +2960,7 @@ facilitadores y apoyos, p. ej. AC-01) capacitó a cada CE. Cada CE cuenta para t
 Los filtros de grupo de capacitación y de líder cambian todos los gráficos y tablas de esta pestaña.
 
 **Cuadros de las secciones 5 (Datos de métricas) y 6 (C Matriz):** bajo cada gráfico hay dos cuadros: cuántos CE hay
-en cada categoría del gráfico (estado del dato, métrica completa o incompleta, consistencia, nivel o prioridad) por
+en cada categoría del gráfico (estado del dato, métrica completa o incompleta, consistencia, nivel, prioridad o evidencia vacía o escrita) por
 subcategoría, y la lista de esos CE con su grupo de capacitación y sus líderes de calidad. Sus propios filtros
 (subcategoría, categoría, grupo y líder) solo cambian esos cuadros. Cada tabla se descarga en
 Excel (.xlsx) con el botón que tiene debajo.
@@ -3250,8 +3250,21 @@ Ej.: una subcategoría y el nivel 1 = CE con esa brecha más marcada; agregue un
 Útil para revisar la coherencia: p. ej., subcategorías en nivel 1 marcadas «No» como prioridad, o prioridades vacías.
 """),
     "an_ev_vacias": ("del gráfico", """
-Por subcategoría, el **% de CE con archivo que dejó vacía** la celda «Evidencia y razón del nivel» de la C Matriz.
-Aquí se cuentan todas las subcategorías del CE, también las N/A (en el índice, las N/A no cuentan).
+Por subcategoría, dos barras sobre la celda «Evidencia y razón del nivel» de la C Matriz:
+- **Roja (Vacía):** % de CE con archivo que la dejaron vacía.
+- **Azul (Escrita):** % de CE que sí escribieron evidencia.
+
+Las dos suman 100 %. Junto a cada barra se lee el % y, entre paréntesis, **cuántos CE** son; el cursor muestra también
+el total de CE de la subcategoría. Se cuentan todas las subcategorías del CE, también las N/A (en el índice, las N/A no
+cuentan).
+"""),
+    "cu_evidencia": ("de los cuadros", """
+- **Conteo:** por subcategoría, cuántos CE dejaron la evidencia **Vacía** y cuántos la tienen **Escrita**, y el total.
+- **Lista:** una fila por CE y subcategoría con la situación de la evidencia, el **nivel** de la subcategoría, las
+  **palabras** escritas (0 = vacía), el grupo de capacitación y los líderes de calidad.
+
+**Cómo usarlos:** filtre «Vacía» y un grupo o líder para saber a qué CE pedirles la evidencia; o «Escrita» y ordene por
+palabras para encontrar evidencias muy cortas. Las N/A se incluyen, como en el gráfico; puede verlas en la columna Nivel.
 """),
     "an_ev_palabras": ("del gráfico", """
 Diagrama de caja de cuántas palabras escribieron los CE en la evidencia (solo celdas con texto):
@@ -3962,6 +3975,33 @@ def barras_apiladas(alt, df, y, color, colores, orden_y, titulo, alto_fila=22):
     ).properties(height=alto_fila * max(1, d[y].nunique()),
                  autosize=alt.AutoSizeParams(type="fit-x", contains="padding"))
 
+COLORES_EVIDENCIA = {"Vacía": "#B42318", "Escrita": "#2E75B6"}
+
+def grafico_evidencia(alt, c_ev, orden_y, alto_fila=34):
+    """Dos barras por subcategoría: % de CE con la evidencia vacía (rojo) y con evidencia escrita (azul); la
+    etiqueta muestra el % y, entre paréntesis, cuántos CE son."""
+    d = c_ev.groupby(["Subcategoría", "Evidencia"]).size().reset_index(name="CE")
+    tot = c_ev.groupby("Subcategoría").size()
+    d = (d.set_index(["Subcategoría", "Evidencia"])
+         .reindex(pd.MultiIndex.from_product([tot.index, list(COLORES_EVIDENCIA)], names=["Subcategoría", "Evidencia"]),
+                  fill_value=0).reset_index())
+    d["Total de CE"] = d["Subcategoría"].map(tot)
+    d["% de CE"] = (100 * d["CE"] / d["Total de CE"]).round(1)
+    d["Etiqueta"] = d["% de CE"].map("{:.0f} %".format) + " (" + d["CE"].astype(str) + ")"
+    orden_e = list(COLORES_EVIDENCIA)
+    base = alt.Chart(d).encode(
+        y=alt.Y("Subcategoría:N", sort=orden_y, title=None, axis=alt.Axis(labelLimit=280)),
+        yOffset=alt.YOffset("Evidencia:N", sort=orden_e),
+        x=alt.X("% de CE:Q", title="% de CE", scale=alt.Scale(domain=[0, 115]),
+                axis=alt.Axis(values=list(range(0, 101, 20)))),
+        tooltip=["Subcategoría", "Evidencia", "CE", "Total de CE", alt.Tooltip("% de CE:Q", format=".1f")])
+    barras = base.mark_bar().encode(color=alt.Color(
+        "Evidencia:N", title=None, legend=alt.Legend(orient="bottom"),
+        scale=alt.Scale(domain=orden_e, range=list(COLORES_EVIDENCIA.values()))))
+    textos = base.mark_text(align="left", dx=3, fontSize=10).encode(text="Etiqueta:N")
+    return (barras + textos).properties(height=alto_fila * max(1, d["Subcategoría"].nunique()),
+                                        autosize=alt.AutoSizeParams(type="fit-x", contains="padding"))
+
 def caja_palabras(alt, df, y, x, orden_y, titulo, alto_fila=22):
     """Diagrama de caja de las palabras escritas (solo celdas con texto) por subcategoría."""
     d = df[df[x] > 0]
@@ -4351,12 +4391,10 @@ def mostrar_analisis_exhaustivo():
                 cuadros_ce_por_categoria(c_l[c_l["Nivel"] != "N/A"], ce, "Prioridad en el plan",
                                          list(COLORES_PRIORIDAD), orden_sub, "c_prioridad", extra=("Nivel",), ayuda="cu_prioridad")
             g1, g2 = st.columns(2)
-            ev = (c_l.assign(vacia=c_l["Palabras de la evidencia"] == 0).groupby("Subcategoría")["vacia"].mean() * 100
-                  ).reset_index(name="% de CE con la evidencia vacía")
-            g1.markdown("**Evidencia y razón del nivel: celdas vacías**")
+            c_ev = c_l.assign(Evidencia=c_l["Palabras de la evidencia"].gt(0).map({True: "Escrita", False: "Vacía"}))
+            g1.markdown("**Evidencia y razón del nivel: celdas vacías** (rojo) **y con evidencia escrita** (azul)")
             explicacion("an_ev_vacias", g1)
-            g1.altair_chart(barra_porcentaje(alt, ev, "% de CE con la evidencia vacía", "Subcategoría", "% de CE",
-                                             orden=orden_sub, alto_fila=22, color="#B42318"), use_container_width=True)
+            g1.altair_chart(grafico_evidencia(alt, c_ev, orden_sub), use_container_width=True)
             g2.markdown("**Evidencia y razón del nivel: palabras escritas** (solo celdas con texto)")
             explicacion("an_ev_palabras", g2)
             caja = caja_palabras(alt, c_l, "Subcategoría", "Palabras de la evidencia", orden_sub, "Palabras por celda")
@@ -4364,6 +4402,11 @@ def mostrar_analisis_exhaustivo():
                 g2.caption("Ningún CE escribió evidencias.")
             else:
                 g2.altair_chart(caja, use_container_width=True)
+            with st.expander("📋 Cuadros: CE con la evidencia vacía o escrita en cada subcategoría (con grupo y "
+                             "líderes de calidad)", expanded=True):
+                cuadros_ce_por_categoria(c_ev, ce, "Evidencia", list(COLORES_EVIDENCIA), orden_sub, "c_evidencia",
+                                         extra=("Nivel", "Palabras de la evidencia"),
+                                         etiqueta="situación de la evidencia (vacía o escrita)", ayuda="cu_evidencia")
         else:
             st.caption("No hay datos de la hoja C Matriz.")
 
