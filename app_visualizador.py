@@ -2959,8 +2959,9 @@ facilitadores y apoyos, p. ej. AC-01) capacitó a cada CE. Cada CE cuenta para t
 
 Los filtros de grupo de capacitación y de líder cambian todos los gráficos y tablas de esta pestaña.
 
-**Cuadros de las secciones 5 (Datos de métricas) y 6 (C Matriz):** bajo cada gráfico hay dos cuadros: cuántos CE hay
-en cada categoría del gráfico (estado del dato, métrica completa o incompleta, consistencia, nivel, prioridad o evidencia vacía o escrita) por
+**Cuadros de las secciones 5 (Datos de métricas), 6 (C Matriz) y 7 (F.1 Brechas priorizadas):** bajo cada gráfico hay
+dos cuadros: cuántos CE hay en cada categoría del gráfico (estado del dato, métrica completa o incompleta, consistencia,
+nivel, prioridad, evidencia vacía o escrita, nivel de la brecha o tramo del resultado obtenido) por
 subcategoría, y la lista de esos CE con su grupo de capacitación y sus líderes de calidad. Sus propios filtros
 (subcategoría, categoría, grupo y líder) solo cambian esos cuadros. Cada tabla se descarga en
 Excel (.xlsx) con el botón que tiene debajo.
@@ -3274,6 +3275,25 @@ Diagrama de caja de cuántas palabras escribieron los CE en la evidencia (solo c
 Una caja muy a la izquierda indica evidencias muy cortas. Pase el cursor para ver los valores.
 """),
     # --- F Análisis ---
+    "cu_f1_nivel": ("de los cuadros", """
+- **Conteo:** por subcategoría, cuántos CE la tienen como brecha en **nivel 1** y en **nivel 2**, y el total (igual
+  que el gráfico «Brechas por subcategoría y nivel»).
+- **Lista:** una fila por CE y brecha con el nivel, el **resultado obtenido** (en %), la **prioridad** elegida en F.1,
+  las **palabras** escritas en la causa principal y en las posibles acciones (0 = vacía), el grupo de capacitación y
+  los líderes de calidad.
+
+**Cómo usarlos:** filtre una subcategoría y el nivel 1 para ver los CE con la brecha más marcada, o un grupo o líder
+para revisar las brechas de sus CE; las columnas de palabras muestran si analizaron la brecha.
+"""),
+    "cu_f1_resultado": ("de los cuadros", """
+Desglose del gráfico «Resultado obtenido en las brechas» por **tramos de 20 puntos** del resultado de la métrica:
+0–20 %, 20–40 %, 40–60 %, 60–80 %, 80–100 % y «Sin resultado» (la métrica no tiene resultado calculado).
+- **Conteo:** por subcategoría, cuántos CE con esa brecha quedaron en cada tramo, y el total.
+- **Lista:** una fila por CE y brecha con el tramo, el **resultado** exacto (en %), el nivel, la prioridad, el grupo y
+  los líderes.
+
+**Cómo usarlos:** filtre el tramo «0–20 %» para encontrar los CE más rezagados en cada subcategoría.
+"""),
     "f1_nivel": ("del gráfico", """
 Por subcategoría, cuántos CE la tienen como **brecha** en la tabla F.1, separados por nivel 1 (rojo) y 2 (naranja).
 F.1 se llena sola con las subcategorías en nivel 1 y 2. Las barras más largas son las brechas más comunes.
@@ -3976,6 +3996,13 @@ def barras_apiladas(alt, df, y, color, colores, orden_y, titulo, alto_fila=22):
                  autosize=alt.AutoSizeParams(type="fit-x", contains="padding"))
 
 COLORES_EVIDENCIA = {"Vacía": "#B42318", "Escrita": "#2E75B6"}
+TRAMOS_RESULTADO = ("0–20 %", "20–40 %", "40–60 %", "60–80 %", "80–100 %", "Sin resultado")
+
+def tramo_resultado(v):
+    """Resultado de la métrica (fracción 0–1) -> tramo de 20 puntos («0–20 %» … «80–100 %») o «Sin resultado»."""
+    if v is None or pd.isna(v):
+        return "Sin resultado"
+    return TRAMOS_RESULTADO[min(4, max(0, int(v * 100 // 20)))]
 
 def grafico_evidencia(alt, c_ev, orden_y, alto_fila=34):
     """Dos barras por subcategoría: % de CE con la evidencia vacía (rojo) y con evidencia escrita (azul); la
@@ -4435,6 +4462,19 @@ def mostrar_analisis_exhaustivo():
                 tooltip=["Centro escolar", "Subcategoría", "Nivel", alt.Tooltip("Resultado:Q", format=".1%")]
             ).properties(height=22 * max(1, f_l["Subcategoría"].nunique()),
                          autosize=alt.AutoSizeParams(type="fit-x", contains="padding")), use_container_width=True)
+            f1_t = f_l.assign(**{"Resultado (%)": (f_l["Resultado"] * 100).round(1),
+                                 "Tramo del resultado": f_l["Resultado"].map(tramo_resultado)})
+            with st.expander("📋 Cuadros: CE con brecha por nivel en cada subcategoría (con grupo y líderes de "
+                             "calidad)", expanded=True):
+                cuadros_ce_por_categoria(f1_t, ce, "Nivel", ["1", "2"], orden_sub, "f1_nivel_c",
+                                         extra=("Resultado (%)", "Prioridad", "Palabras de la causa",
+                                                "Palabras de las acciones"),
+                                         etiqueta="nivel de brecha", ayuda="cu_f1_nivel")
+            with st.expander("📋 Cuadros: CE con brecha según el resultado obtenido en cada subcategoría (con grupo y "
+                             "líderes de calidad)", expanded=True):
+                cuadros_ce_por_categoria(f1_t, ce, "Tramo del resultado", list(TRAMOS_RESULTADO), orden_sub,
+                                         "f1_resultado_c", extra=("Resultado (%)", "Nivel", "Prioridad"),
+                                         etiqueta="tramo del resultado obtenido", ayuda="cu_f1_resultado")
             g1, g2 = st.columns(2)
             graficos_textos(alt, f_l, {"Palabras de la causa": "Causa principal identificada",
                                        "Palabras de las acciones": "Posibles acciones"}, orden_sub, "brechas", g1, g2, ayudas=("f1_vacias", "f1_palabras"))
