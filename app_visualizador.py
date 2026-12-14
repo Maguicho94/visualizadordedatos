@@ -78,7 +78,8 @@ DATOS_INTERES = {
         {"titulo": "Estudiantes con inasistencia > 50 % con seguimiento documentado", "celda": None},   # dato del Director
         {"titulo": "Total de estudiantes con inasistencia > 50 %", "celda": "D4"}]},
     "6.1 Conectividad":               {"titulos": "F1:G1", "valores": "F2:G2"},
-    "C6.2 Equipos operativos":        {"titulos": "C6:F6", "valores": "C7:F7"},   # valores los llena el Director
+    # C6.2: los cuatro datos los proporciona el Director del CE -> no se comparan con el consolidado (ver DATO_DIRECTOR)
+    "C6.2 Equipos operativos":        {"titulos": "C6:F6", "valores": "C7:F7", "dato_director": True},
     "C 6.3 Acceso a la plataforma":   {"titulos": "G1:H1", "valores": "G2:H2", "formato": "fraccion"},
 }
 
@@ -112,7 +113,8 @@ MAPA_AUTOEVALUACION = {
     "C5.5": {"celdas": ["F5", "E5"]},                  # ejecutadas · totales (orden invertido)
     "C5.6": {"celdas": [None, "D4"]},                  # con seguimiento (dato del Director) · total
     "C6.1": {"celdas": ["G2", "F2"]},                  # días con internet · días monitoreados
-    "C6.2": {"celdas": ["C7", "E7", "D7", "F7"]},
+    # Datos que proporciona el Director: cualquier dato escrito es válido (no se compara con Indicadores ni Consolidado)
+    "C6.2": {"celdas": ["C7", "E7", "D7", "F7"], "dato_director": True},
     "C6.3": {"celdas": ["G2", "H2"], "pct": True},
 }
 
@@ -504,7 +506,8 @@ def valor_tabla(tabla, pos, fila_con, f, c):
 def verificar_con_consolidado(libro, consolidado):
     """Compara cada dato de interés del archivo cargado con el consolidado.
     Devuelve {"codigo", "filas": [(hoja, título, celda, valor archivo, valor consolidado, estado)],
-    "por_celda": {(hoja, celda): (estado, valor consolidado)}}. estado: ok | dif | no_encontrado."""
+    "por_celda": {(hoja, celda): (estado, valor consolidado)}}. estado: ok | dif | no_encontrado | director
+    (director = dato que proporciona el Director del CE, p. ej. C6.2: no se compara, cualquier dato es válido)."""
     codigo = codigo_ce(libro)
     filas, por_celda = [], {}
     for nombre, conf in DATOS_INTERES.items():
@@ -518,7 +521,10 @@ def verificar_con_consolidado(libro, consolidado):
             if not celda:
                 continue                                 # tarjeta «por completar»: no hay celda que comparar
             (f, c), = celdas_de_rango(celda)
-            if fila_con is None:
+            if conf.get("dato_director"):               # dato del Director: se muestra, pero no se compara
+                vc = valor_tabla(tabla, pos, fila_con, f, c) if fila_con is not None else None
+                estado, texto_con = "director", texto_valor(vc, *formato_dato(conf, celda)) or "—"
+            elif fila_con is None:
                 estado, texto_con = "no_encontrado", ("hoja no encontrada" if not tabla else "CE no encontrado")
             else:
                 vi = valor_grid(grid, f, c)
@@ -677,8 +683,12 @@ def comparar_autoevaluacion(libro, auto, consolidado, horarios):
                     else:
                         ref_c = ("valor", valor_tabla(tabla, pos, fila_con, f, c))
             pct, entero = bool(conf.get("pct")), bool(conf.get("entero"))
-            filas.append((etiqueta, va, celda, ref_a, estado_autoevaluacion(va, ref_a, escala, pct, entero),
-                          ref_c, estado_autoevaluacion(va, ref_c, escala, pct, entero)))
+            if conf.get("dato_director"):               # cualquier dato escrito es válido; solo se pide que no esté vacío
+                ea = ec = "falta_auto" if vacio(va) else "director"
+            else:
+                ea = estado_autoevaluacion(va, ref_a, escala, pct, entero)
+                ec = estado_autoevaluacion(va, ref_c, escala, pct, entero)
+            filas.append((etiqueta, va, celda, ref_a, ea, ref_c, ec))
         resultado[cod] = {"hoja": nombre_hoja, "titulo": ind["titulo"], "estado_dato": ind["estado"],
                           "resultado": ind["resultado"], "conf": conf, "filas": filas}
     return resultado
@@ -1482,6 +1492,8 @@ def marca_verificacion(verif, hoja, celda):
         return "<div class='verif ok'>✔ coincide con el consolidado</div>"
     if estado == "dif":
         return f"<div class='verif dif'>✖ consolidado: {esc(texto_con)}</div>"
+    if estado == "director":
+        return "<div class='verif nd'>dato del Director: no se compara con el consolidado</div>"
     return f"<div class='verif nd'>consolidado: {esc(texto_con)}</div>"
 
 def mostrar_datos_interes(hoja, verif=None):
@@ -1564,11 +1576,14 @@ def preparar_verificacion(verif, nombre_hoja, comparacion=None):
                 por_celda_auto[celda] = (va, ea, datos_auto["conf"])
     ok_c = sum(1 for f in filas if f[5] == "ok")
     dif_c = sum(1 for f in filas if f[5] == "dif")
-    nd_c = len(filas) - ok_c - dif_c
+    dir_c = sum(1 for f in filas if f[5] == "director")
+    nd_c = len(filas) - ok_c - dif_c - dir_c
     con_auto = [por_celda_auto[f[2]] for f in filas if f[2] in por_celda_auto]
-    ok_a = sum(1 for _, e, _ in con_auto if e == "ok")
+    ok_a = sum(1 for _, e, _ in con_auto if ESTADOS_AUTO[e][1] == "ok")
     dif_a = sum(1 for _, e, _ in con_auto if ESTADOS_AUTO[e][1] == "dif")
-    if nd_c == len(filas):
+    if dir_c == len(filas):
+        etiqueta = (f"{'⚠️' if dif_a else '✅'} {TEXTO_DATO_DIRECTOR}")
+    elif nd_c == len(filas):
         etiqueta = (f"⚠️ Verificación con el consolidado: el CE {verif['codigo'] or '(sin código)'} "
                     f"no aparece en esta hoja del consolidado")
     else:
@@ -1590,6 +1605,13 @@ def preparar_verificacion(verif, nombre_hoja, comparacion=None):
         celda_auto = f"<td class='{clase_a}'>{esc(texto_a)}</td>"
         clase_c = {"ok": "v-ok", "dif": "v-dif"}.get(e, "v-nd")
         problemas = []
+        if e == "director":
+            estado = ("⚠️ Vacío en la autoevaluación" if e_auto and ESTADOS_AUTO[e_auto][1] == "dif"
+                      else "✅ Válido: dato del Director (no se compara)")
+            cuerpo += (f"<tr><td>{esc(t)}</td><td>{esc(c)}</td><td><b>{esc(va)}</b></td>{celda_auto}"
+                       f"<td class='v-nd'>{esc(vc)}</td><td>{estado}</td></tr>")
+            filas_tabla.append((t, c, va, (texto_a, clase_a), (vc, "v-nd"), estado))
+            continue
         if e == "dif":
             problemas.append("consolidado")
         elif e == "no_encontrado":
@@ -1612,6 +1634,8 @@ def preparar_verificacion(verif, nombre_hoja, comparacion=None):
 
 LEYENDA_VERIFICACION = ("Autoevaluación y Consolidado en verde = coinciden con el archivo de Indicadores; "
                         "en rojo = no coinciden; «—» = sin dato equivalente.")
+TEXTO_DATO_DIRECTOR = ("Datos proporcionados por el Director del Centro Escolar: no se comparan con Indicadores ni "
+                       "Consolidado; cualquier dato escrito en la autoevaluación es válido")
 
 def mostrar_verificacion(verif, nombre_hoja, comparacion=None):
     """Cuadro desplegable de verificación de la hoja seleccionada (abierto si hay diferencias)."""
@@ -1657,7 +1681,15 @@ def verificacion_resumen(verif, nombre_hoja, comparacion=None):
             if ra[0] == "valor":
                 correcto = ("dejar en blanco (sin dato)" if es_sin_dato(ra[1])
                             else texto_auto(ra[1], conf, True))
-        if e == "dif":                                   # Indicadores y Consolidado no coinciden entre sí
+        if e == "director":                              # C6.2: dato del Director, no se compara
+            if auto_mal:
+                resultado = "❌ Vacío en la autoevaluación: el equipo directivo debe escribir el dato"
+                debe, clase_debe = "Escribir el dato (cualquier valor es válido)", "v-correcto"
+                corregir.append((fa[0], texto_a, "el dato que proporcione el Director"))
+            else:
+                resultado = "✅ Válido: dato proporcionado por el Director (no se compara)"
+                clase_a = "v-ok" if fa else clase_a
+        elif e == "dif":                                 # Indicadores y Consolidado no coinciden entre sí
             resultado = "⚠️ Indicadores y Consolidado no coinciden: confirme cuál es el dato correcto"
             debe, clase_debe = f"Revisar: Indicadores {va} · Consolidado {vc}", "v-dif"
             revisar.append(f"«{fa[0] if fa else t}»: Indicadores {va} · Consolidado {vc} · "
@@ -1682,6 +1714,8 @@ def verificacion_resumen(verif, nombre_hoja, comparacion=None):
         etiqueta = (f"❌ Verificación con el consolidado: el equipo directivo escribió {n} dato"
                     f"{'s erróneos' if n > 1 else ' erróneo'} en la autoevaluación, distinto"
                     f"{'s' if n > 1 else ''} del dato correcto registrado en Indicadores y Consolidado")
+    elif all(f[5] == "director" for f in filas):
+        etiqueta = TEXTO_DATO_DIRECTOR
     else:
         ok_c = sum(1 for f in filas if f[5] == "ok")
         etiqueta = f"Verificación con el consolidado: {ok_c} de {len(filas)} datos coinciden con el consolidado"
@@ -1704,7 +1738,10 @@ def textos_indicacion(ind):
         return None
     lineas = [f"«{dato}»: escribió {escrito} → debe escribir {correcto}." for dato, escrito, correcto in ind["corregir"]]
     lineas += [f"Antes de sugerir un cambio, confirme el dato correcto de {r}" for r in ind["revisar"]]
-    if ind["corregir"]:
+    if ind["corregir"] and MAPA_AUTOEVALUACION.get(ind["bloque"], {}).get("dato_director"):
+        titulo = (f"👉 Indicación: sugiera al equipo directivo que complete su autoevaluación (hoja «Datos de "
+                  f"métricas», bloque {ind['bloque']}) con el dato que proporcione el Director:")
+    elif ind["corregir"]:
         titulo = (f"👉 Indicación: sugiera al equipo directivo que corrija su autoevaluación (hoja «Datos de "
                   f"métricas», bloque {ind['bloque']}) y escriba el dato correcto según Indicadores y Consolidado:")
     else:
@@ -1727,7 +1764,8 @@ def mostrar_verificacion_resumen(cuadro):
 ESTADOS_AUTO = {"ok": ("✅ Coincide", "ok"), "dif": ("❌ Diferente", "dif"),
                 "sin_dato": ("— Sin dato en ambos", "nd"), "falta_auto": ("⚠️ Vacío en la autoevaluación", "dif"),
                 "ref_vacia": ("— Sin dato de referencia", "nd"), "sin_ref": ("— Sin equivalente", "nd"),
-                "no_cargado": ("— Consolidado no cargado", "nd"), "no_encontrado": ("— CE no encontrado", "nd")}
+                "no_cargado": ("— Consolidado no cargado", "nd"), "no_encontrado": ("— CE no encontrado", "nd"),
+                "director": ("✅ Válido (dato del Director)", "ok")}   # C6.2: no se compara
 
 def mostrar_concordancia(libro, auto, nombre_archivo, codigo_ok, nombre_ok):
     if codigo_ok:
@@ -1755,6 +1793,8 @@ def texto_auto(v, conf, es_referencia=False):
 def linea_referencia(nombre_ref, ref, estado, conf):
     """Línea dentro de la tarjeta: «Indicadores: ✔ 78» / «Consolidado: ✖ 80» / «Consolidado: sin equivalente»."""
     texto_ref = texto_auto(ref[1], conf, True) if ref[0] == "valor" else ""
+    if estado == "director":
+        return f"<div class='ref nd'>{nombre_ref}: {esc(texto_ref or '—')} (no se compara: dato del Director)</div>"
     if estado == "ok":
         return f"<div class='ref ok'>{nombre_ref}: ✔ {esc(texto_ref)}</div>"
     if ESTADOS_AUTO[estado][1] == "dif":
@@ -1833,6 +1873,9 @@ def correccion_autoevaluacion(cod, etq, va, conf, nombre_a, ra, ea, rc, ec):
     Ej.: «Corregir en la autoevaluación (hoja «Datos de métricas», C5.3) «…»: se escribió 15 → debe
     colocarse 0, según Indicadores y Consolidado.»"""
     escrito = "se dejó en blanco" if vacio(va) else f"se escribió {texto_auto(va, conf)}"
+    if conf.get("dato_director"):                           # C6.2: solo puede fallar por quedar en blanco
+        return (f"Completar en la autoevaluación (hoja «Datos de métricas», {cod}) «{etq}»: {escrito} → "
+                f"escriba el dato que proporcione el Director (cualquier valor es válido; no se compara).")
     refs = []                                               # (fuente, valor esperado en texto)
     for nombre_ref, r, e in ((nombre_a, ra, ea), ("Consolidado", rc, ec)):
         if r[0] == "valor" and ESTADOS_AUTO[e][1] in ("ok", "dif"):
