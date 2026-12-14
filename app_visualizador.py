@@ -3080,6 +3080,51 @@ corregida».
 - Úsela para saber a qué CE o revisor dar seguimiento.
 - Se descarga en Excel con el botón de abajo.
 """),
+    "reg_visitas": ("del cuadro de verificación de visitas", """
+**Qué muestra**
+Los Centros Escolares que se visitarán cada día (lunes 14 a jueves 17 de diciembre) y, para cada uno, en qué situación
+está hoy en la página: si ya tiene su **revisión inicial registrada**, si su archivo **solo se cargó sin guardarse** o si
+**no hay nada**.
+
+**De dónde sale**
+- **Día y pareja de visita:** la «Programación de Visitas al 14-17 Dic» (archivo programacion_visitas.cifrado).
+- **Registro inicial:** la hoja de registro de revisiones, donde queda cada «💾 Registrar revisión» de tipo Inicial.
+- **Cargas:** cada vez que alguien carga una autoevaluación en «Revisión del CE», la página guarda una copia de su
+  llenado (pestaña «completitud»), **aunque después no pulse «Registrar revisión»**. Así se sabe quién cargó sin guardar.
+
+**Cómo se decide el estado de cada CE**
+
+| Estado | ¿Tiene registro inicial? | ¿Se cargó su archivo? | Qué significa |
+|---|---|---|---|
+| Registro inicial | Sí | Sí | El CE ya tiene su revisión inicial guardada. |
+| Solo cargado (no guardado) | No | Sí | Alguien cargó el archivo pero no pulsó «Registrar revisión». |
+| Sin registrar | No | No | Nadie ha cargado ni registrado el archivo del CE. |
+
+Ejemplo: si el CE 11340 se visita el martes 15, su archivo se cargó 2 veces y nadie lo registró, aparece en «Martes 15
+dic» con estado «Solo cargado (no guardado)» y «Veces cargado en la página» = 2.
+
+**Resumen por día**
+Una fila por día con cuántos CE están programados y cuántos hay en cada estado. La fila «Total» suma los cuatro días.
+«% con registro inicial» = CE con registro inicial ÷ CE programados ese día × 100. Ejemplo: 25 de 32 → **78.1 %**.
+
+**Columnas del detalle**
+- **Día programado, Pareja de visita, Líderes de la visita:** cuándo y quiénes visitan al CE.
+- **Código CE, Centro escolar, Departamento, Distrito.**
+- **Estado** y las tres columnas de verificación **Registro inicial / Solo cargado y no guardado / Sin registrar**
+  (Sí o No; en cada fila solo una de las tres dice «Sí»).
+- **Fecha del registro inicial, Registrado por:** el registro inicial más reciente.
+- **Veces cargado en la página, Última carga, Tipo de la última carga, Cargado por, Archivo de la última carga:** todas
+  las cargas del CE, se hayan registrado o no.
+- **Observación:** avisa si el CE ya tiene revisión corregida registrada o si lo último que se cargó fue como
+  «Corregida».
+
+**Cómo usarlo**
+- Filtre por día para preparar la jornada: los CE en «Solo cargado» o «Sin registrar» deben llevar su autoevaluación
+  revisada y registrada.
+- En «Solo cargado», la columna «Cargado por» indica a quién recordarle que pulse «Registrar revisión».
+- Pulse «Actualizar datos» (arriba) para traer los registros más recientes.
+- El botón de descarga genera un Excel con dos hojas: el detalle (con los filtros aplicados) y el resumen por día.
+"""),
     "reg_clave": ("de los indicadores clave", """
 **De dónde salen**
 Del **registro más reciente** de cada CE y tipo de revisión: si un CE se registró dos veces como «Inicial», cuenta la
@@ -4025,6 +4070,132 @@ def mostrar_explicacion(texto):
     with st.expander("ℹ️ ¿Cómo se obtienen estos resultados?"):
         st.markdown(texto)
 
+# Verificación de las visitas programadas (pestaña «Registro de revisiones») ----------------------------
+# Cruza la programación de visitas (día y pareja de cada CE) con lo que la página tiene hoy: el registro de revisiones
+# (pestaña «registro») y las cargas de archivos (pestaña «completitud», se guarda al cargar aunque no se registre).
+DIAS_VISITA = ["Lunes 14 dic", "Martes 15 dic", "Miércoles 16 dic", "Jueves 17 dic"]   # campo «d» = 0 … 3
+ESTADOS_VISITA = {"Registro inicial": "#375623", "Solo cargado (no guardado)": "#ED7D31",
+                  "Sin registrar": "#B42318"}
+
+def dia_visita(d):
+    try:
+        return DIAS_VISITA[int(d)]
+    except (TypeError, ValueError, IndexError):
+        return "Sin día"
+
+def verificacion_visitas(prog, registro, completitud):
+    """(cuadro por CE programado, resumen por día). Estado de cada CE:
+    «Registro inicial» = alguien pulsó «Registrar revisión» con la autoevaluación Inicial;
+    «Solo cargado (no guardado)» = sin registro inicial, pero su archivo se cargó en la página al menos una vez;
+    «Sin registrar» = ni registro inicial ni cargas."""
+    reg = registro.sort_values("registro_id", kind="stable") if len(registro) else registro
+    ini = reg[reg["tipo_revision"] == "Inicial"] if len(reg) else reg
+    cor = reg[reg["tipo_revision"] == "Corregida"] if len(reg) else reg
+    ult_ini = ini.groupby("codigo_ce")[["fecha", "registrado_por"]].last() if len(ini) else pd.DataFrame()
+    ult_cor = cor.groupby("codigo_ce")["fecha"].last() if len(cor) else pd.Series(dtype=str)
+    cargas = completitud[completitud["codigo_ce"] != ""].drop_duplicates(["codigo_ce", "fecha", "huella"])
+    cargas = cargas.sort_values("fecha", kind="stable")
+    n_cargas = cargas.groupby("codigo_ce").size()
+    ult_carga = cargas.groupby("codigo_ce")[["fecha", "tipo_revision", "registrado_por", "archivo"]].last()
+    filas = []
+    for p in prog:
+        cod = str(p.get("codigo", "")).strip()
+        con_ini = cod in ult_ini.index
+        n = int(n_cargas.get(cod, 0))
+        estado = ("Registro inicial" if con_ini else "Solo cargado (no guardado)" if n else "Sin registrar")
+        uc = ult_carga.loc[cod] if n else None
+        obs = []
+        if cod in ult_cor.index:
+            obs.append(f"Tiene revisión corregida registrada ({ult_cor[cod]})")
+        if not con_ini and n and uc["tipo_revision"] == "Corregida":
+            obs.append("Lo último que se cargó fue como «Corregida»")
+        filas.append({
+            "Día programado": dia_visita(p.get("dia")), "Pareja de visita": p.get("grupo", ""),
+            "Líderes de la visita": " / ".join(p.get("lideres", [])), "Código CE": cod,
+            "Centro escolar": p.get("centro", ""), "Departamento": p.get("departamento", ""),
+            "Distrito": p.get("distrito", ""), "Estado": estado,
+            "Registro inicial": "Sí" if con_ini else "No",
+            "Fecha del registro inicial": ult_ini.loc[cod, "fecha"] if con_ini else "",
+            "Registrado por": ult_ini.loc[cod, "registrado_por"] if con_ini else "",
+            "Solo cargado y no guardado": "Sí" if estado == "Solo cargado (no guardado)" else "No",
+            "Sin registrar": "Sí" if estado == "Sin registrar" else "No",
+            "Veces cargado en la página": n,
+            "Última carga": uc["fecha"] if n else "", "Tipo de la última carga": uc["tipo_revision"] if n else "",
+            "Cargado por": uc["registrado_por"] if n else "", "Archivo de la última carga": uc["archivo"] if n else "",
+            "Observación": "; ".join(obs)})
+    orden_dia = {d: i for i, d in enumerate(DIAS_VISITA + ["Sin día"])}
+    ver = pd.DataFrame(filas)
+    if ver.empty:
+        return ver, ver
+    ver = (ver.assign(_d=ver["Día programado"].map(orden_dia), _l=ver["Código CE"].str.len())
+           .sort_values(["_d", "Pareja de visita", "_l", "Código CE"]).drop(columns=["_d", "_l"]))
+    res = (ver.groupby("Día programado")["Estado"].value_counts().unstack(fill_value=0)
+           .reindex(columns=list(ESTADOS_VISITA), fill_value=0))
+    res = res.reindex([d for d in orden_dia if d in res.index])
+    res.columns.name = None
+    res.loc["Total"] = res.sum()
+    res.insert(0, "CE programados", res.sum(axis=1))
+    res["% con registro inicial"] = (100 * res["Registro inicial"] / res["CE programados"]).round(1)
+    return ver.reset_index(drop=True), res.reset_index()
+
+def mostrar_verificacion_visitas(registro):
+    """Sección «Verificación de visitas programadas»: cuadro por CE y resumen por día, con descarga en Excel."""
+    st.markdown("<div class='interes-titulo'>Verificación de visitas programadas (14 al 17 de diciembre)</div>",
+                unsafe_allow_html=True)
+    explicacion("reg_visitas")
+    if not st.toggle("Preparar el cuadro de verificación de visitas", key="sup_visitas"):
+        st.caption("Actívelo para comparar los CE que se visitarán cada día con lo que la página tiene registrado y "
+                   "cargado.")
+        return
+    try:
+        prog, origen = obtener_programacion("campo")
+    except Exception as e:
+        st.error(f"No se pudo leer la programación de visitas: {e}")
+        return
+    if not prog:
+        st.info("No se encontró la programación de visitas (programacion_visitas.cifrado junto a la app).")
+        return
+    if not any(p.get("dia") is not None for p in prog):
+        st.warning("El archivo de programación no trae el día de cada visita: vuelva a cifrarlo con "
+                   "cifrar_programacion.py y súbalo a GitHub.")
+        return
+    try:
+        completitud = leer_completitud()
+    except Exception as e:
+        st.error(f"No se pudieron leer las cargas de archivos (pestaña «completitud»): {e}")
+        return
+    ver, res = verificacion_visitas(prog, registro, completitud)
+    st.caption(f"Programación: {origen} · {len(ver)} CE programados. Registro y cargas: datos actuales de la página "
+               "(pulse «Actualizar datos» arriba para refrescarlos).")
+    e = ver["Estado"].value_counts()
+    k = st.columns(4)
+    k[0].metric("CE programados", len(ver))
+    for i, est in enumerate(ESTADOS_VISITA, 1):
+        k[i].metric(est, int(e.get(est, 0)),
+                    f"{100 * e.get(est, 0) / len(ver):.0f} % de {len(ver)}" if len(ver) else None, delta_color="off")
+    st.markdown("**Resumen por día programado**")
+    st.dataframe(res, hide_index=True, use_container_width=True)
+    f = st.columns(3)
+    dias = f[0].multiselect("Día programado", [d for d in res["Día programado"] if d != "Total"],
+                            placeholder="Todos los días", key="sup_visitas_dia")
+    ests = f[1].multiselect("Estado", list(ESTADOS_VISITA), placeholder="Todos los estados", key="sup_visitas_estado")
+    pars = f[2].multiselect("Pareja de visita", sorted(set(ver["Pareja de visita"])), placeholder="Todas las parejas",
+                            key="sup_visitas_pareja")
+    t = ver
+    if dias:
+        t = t[t["Día programado"].isin(dias)]
+    if ests:
+        t = t[t["Estado"].isin(ests)]
+    if pars:
+        t = t[t["Pareja de visita"].isin(pars)]
+    st.markdown(f"**Detalle por Centro Escolar** ({len(t)} de {len(ver)})")
+    with st.container(key="xlsx_reg_visitas"):
+        st.dataframe(t, hide_index=True, use_container_width=True)
+        st.download_button("Descargar verificación de visitas en Excel (.xlsx)",
+                           excel_analisis({"Verificación por CE": t, "Resumen por día": res}),
+                           f"verificacion_visitas_{dt.datetime.now(ZONA_HORARIA):%Y%m%d_%H%M}.xlsx", MIME_XLSX,
+                           icon=":material/download:", key="dl_reg_visitas", on_click="ignore", type="primary")
+
 def mostrar_supervision():
     """Tres pestañas: el registro de revisiones (antes y después), el análisis exhaustivo de la etapa inicial y el de
     la visita en campo. Solo se dibuja la pestaña abierta (cada análisis lee y calcula mucho)."""
@@ -4070,6 +4241,7 @@ def mostrar_registro_revisiones():
         st.info("Aún no hay revisiones registradas. Se agregan con «Registrar revisión» en la barra lateral de la "
                 "sección «Revisión del CE».")
         return
+    registro_todo = registro                         # la verificación de visitas usa todos los CE
     nombres = {**universo, **registro.groupby("codigo_ce")["nombre_ce"].last().to_dict()}
     elegidos = st.multiselect("Centros escolares", sorted(nombres, key=lambda c: (len(c), c)),
                               format_func=lambda c: f"{c} — {nombres[c]}", placeholder="Todos los Centros Escolares")
@@ -4107,6 +4279,7 @@ def mostrar_registro_revisiones():
         with st.expander(f"CE con registro pendiente ({len(pendientes_reg)})"):
             explicacion("reg_pendientes")
             tabla_xlsx(pendientes_reg, "CE con registro pendiente", "reg_pendientes")
+    mostrar_verificacion_visitas(registro_todo)
     if registro.empty:
         st.info("Aún no hay revisiones registradas para los CE seleccionados.")
         return
@@ -4462,7 +4635,8 @@ def visitas_de_html(texto):
     datos = json.loads(m.group(1))
     return [{"codigo": str(v.get("c", "")).strip(), "centro": v.get("n", ""), "grupo": v.get("p", ""),
              "lideres": [x.strip() for x in str(v.get("who", "")).split("/") if x.strip()],
-             "departamento": v.get("dep", ""), "distrito": v.get("dis", "")} for v in datos.get("v", [])]
+             "departamento": v.get("dep", ""), "distrito": v.get("dis", ""), "dia": v.get("d")}
+            for v in datos.get("v", [])]
 
 @st.cache_data(show_spinner=False, ttl=3600, max_entries=4)
 def leer_programacion(contenido):
