@@ -2974,408 +2974,980 @@ Excel (.xlsx) con el botón que tiene debajo.
 EXPLICACIONES = {
     # --- Registro de revisiones ---
     "reg_avance": ("del gráfico", """
-**Qué muestra:** en qué etapa del registro está cada Centro Escolar. La barra es el 100 % de los CE y se divide en:
-- **Inicial y corregida** (azul oscuro): ya se registraron las dos revisiones.
-- **Solo inicial (falta corregida)** (azul claro).
-- **Solo corregida (falta inicial)** (amarillo).
-- **Sin registrar** (gris): nadie pulsó «Registrar revisión» para ese CE.
+**Qué muestra**
+En qué etapa del registro está cada Centro Escolar. La barra representa el 100 % de los CE y se divide por colores:
 
-**Qué CE cuentan:** todos los del consolidado más los registrados que no estén en él. Si elige CE en «Centros
-escolares», solo cuentan esos.
+| Color | Etapa | Qué significa |
+|---|---|---|
+| Azul oscuro | Inicial y corregida | Ya se registraron las dos revisiones: el CE terminó el proceso. |
+| Azul claro | Solo inicial (falta corregida) | Se registró la primera entrega, pero falta la autoevaluación corregida. |
+| Amarillo | Solo corregida (falta inicial) | Se registró la corregida sin registrar antes la inicial. |
+| Gris | Sin registrar | Nadie pulsó «💾 Registrar revisión» para ese CE. |
 
-**Cifras de arriba:** total de CE, cuántos tienen revisión inicial (incluye los que tienen ambas), cuántos tienen
-corregida y cuántos faltan; el % es sobre el total.
+**Qué CE cuentan**
+Todos los CE del consolidado, más los registrados que no estén en él. Si elige CE en «Centros escolares», solo cuentan
+esos. Sin el consolidado configurado, solo aparecen los CE ya registrados y no se ve quién falta.
 
-**Cómo usarlo:** pase el cursor sobre la barra para ver cuántos CE hay en cada etapa. La lista de los que faltan está en
-«CE con registro pendiente».
+**Las cifras de arriba**
+- **Centros Escolares:** total de CE considerados.
+- **Con revisión inicial:** CE con la inicial registrada (incluye los que ya tienen ambas). El % es sobre el total.
+- **Con revisión corregida:** lo mismo, para la corregida.
+- **Sin registrar:** CE sin ninguna revisión.
+
+Ejemplo: 194 CE, 150 con inicial y 40 con corregida → 77 % y 21 %; quedan 44 CE sin registrar.
+
+**Cómo usarlo**
+Pase el cursor sobre la barra para ver cuántos CE hay en cada etapa. La lista con los nombres de los que faltan está
+justo debajo, en «CE con registro pendiente».
 """),
     "reg_pendientes": ("de la tabla", """
-Los CE que aún **no tienen las dos revisiones** registradas (todos menos «Inicial y corregida»).
+**Qué muestra**
+La lista de los CE que todavía **no tienen las dos revisiones** registradas: todos los que no están en «Inicial y
+corregida».
 
-**Columnas:** código, nombre, **Avance** (qué falta) y la fecha de la revisión inicial y de la corregida (vacía si no
-existe; si se registró varias veces, la más reciente).
+**Columnas**
+- **Código CE** y **Centro escolar.**
+- **Avance:** qué le falta al CE: «Solo inicial (falta corregida)», «Solo corregida (falta inicial)» o «Sin registrar».
+- **Fecha inicial / Fecha corregida:** cuándo se registró cada revisión. Vacía = esa revisión no existe. Si se
+  registró varias veces, se muestra la más reciente.
 
-**Cómo usarla:** para saber a qué CE o revisor dar seguimiento. Se descarga en Excel con el botón de abajo.
+**Cómo usarla**
+- Haga clic en el encabezado «Avance» para agrupar, por ejemplo, a los CE que esperan la corregida.
+- Úsela para saber a qué CE o revisor dar seguimiento.
+- Se descarga en Excel con el botón de abajo.
 """),
     "reg_clave": ("de los indicadores clave", """
-Cifras calculadas con el **registro más reciente** de cada CE y tipo de revisión:
-- **Indicadores correctos (inicial / corregida):** de todas las filas registradas (un CE × un indicador), el % que quedó
-  «Correcto». Ej.: 10 CE × 20 indicadores = 200 filas; si 150 son correctas, 75 %.
+**De dónde salen**
+Del **registro más reciente** de cada CE y tipo de revisión: si un CE se registró dos veces como «Inicial», cuenta la
+última.
 
-Las otras cuatro cuentan **pares CE–indicador** comparando la inicial con la corregida:
-- ✅ **Resueltas:** inconsistente en la inicial y correcto en la corregida.
-- ❌ **Persisten:** inconsistente en ambas.
-- ⚠️ **Nuevas:** correcto en la inicial e inconsistente en la corregida.
-- ⏳ **Sin corregida:** inconsistente en la inicial y todavía sin revisión corregida.
+**Indicadores correctos (inicial / corregida)**
+Cada fila del registro es un par CE × indicador. Esta cifra es el % de esas filas que quedó «Correcto».
+Ejemplo: 10 CE × 20 indicadores = 200 filas; si 150 son correctas → **75 %**.
 
-Un indicador queda «Inconsistente» si al menos un dato de interés no coincide entre la autoevaluación, el archivo de
-Indicadores y el consolidado (vea «¿Cómo se obtienen estos resultados?» al inicio de la pestaña).
+**Resultados del antes y después**
+Las otras cuatro cifras comparan, para cada par CE–indicador, la revisión inicial con la corregida:
+
+| Cifra | Inicial | Corregida | Significado |
+|---|---|---|---|
+| ✅ Resueltas | Inconsistente | Correcto | El equipo directivo corrigió el dato. |
+| ❌ Persisten | Inconsistente | Inconsistente | El error sigue. |
+| ⚠️ Nuevas | Correcto | Inconsistente | Apareció un error al corregir. |
+| ⏳ Sin corregida | Inconsistente | No registrada | Falta registrar la corregida. |
+
+**Cuándo un indicador es «Inconsistente»**
+Si al menos un dato de interés no coincide entre la autoevaluación, el archivo de Indicadores y el consolidado. Hay
+tolerancias (redondeo de porcentajes, horas redondeadas en C5.4, celdas en blanco cuando no hay dato); vea «¿Cómo se
+obtienen estos resultados?» al inicio de la pestaña.
+
+**Cómo leerlas**
+Lo ideal: muchas «Resueltas» y pocas «Persisten» y «Nuevas». Muchas «Sin corregida» indican que faltan revisiones por
+registrar, no que haya errores nuevos.
 """),
     "reg_antes_despues": ("del gráfico", """
-Cada fila es un **CE con al menos un indicador inconsistente** en alguna de sus revisiones.
-- **Punto naranja:** cuántos indicadores tenían inconsistencia en la revisión inicial.
-- **Punto azul:** cuántos quedan en la corregida.
-- **Línea gris:** la distancia entre ambos = lo que se corrigió.
+**Qué muestra**
+Cada fila es un **CE con al menos un indicador inconsistente** en alguna de sus revisiones:
+- **Punto naranja:** cuántos indicadores tenían inconsistencia en la revisión **inicial**.
+- **Punto azul:** cuántos quedan con inconsistencia en la **corregida**.
+- **Línea gris:** une los dos puntos; su largo es lo que se corrigió.
 
-Si solo se ve el punto naranja, falta registrar la corregida. Si solo se ve el azul, el número no cambió (el azul tapa
-al naranja) o falta la inicial.
+**Cómo leer cada fila**
 
-Ordenado de más a menos indicadores pendientes. Los CE sin inconsistencias no aparecen (debajo se indica cuántos son).
-Pase el cursor sobre un punto para ver la lista de indicadores.
+| Lo que se ve | Significa |
+|---|---|
+| Naranja a la derecha y azul a la izquierda | El CE corrigió parte de sus errores. |
+| Azul en 0 | El CE corrigió todo. |
+| Solo el punto naranja | Falta registrar la corregida. |
+| Solo el punto azul | El número no cambió (el azul tapa al naranja) o falta la inicial. |
+| Azul a la derecha del naranja | La corregida tiene más indicadores inconsistentes que la inicial. |
+
+Ejemplo: naranja en 5 y azul en 1 → el CE tenía 5 indicadores con error y le queda 1.
+
+**Orden**
+De más a menos indicadores pendientes (los de la corregida si existe; si no, los de la inicial). Los CE sin ninguna
+inconsistencia no aparecen; debajo del gráfico se indica cuántos son.
+
+**Cómo usarlo**
+Pase el cursor sobre un punto para ver qué indicadores son. La lista completa está en la tabla «Indicadores con
+inconsistencia por CE».
 """),
     "reg_incons": ("de la tabla", """
-Una fila por CE, de más a menos pendientes.
-- **Indicadores con inconsistencia (inicial / corregida):** los códigos de los indicadores que fallaron en cada
-  revisión. «Ninguno» = todos correctos; «Falta corregida» / «Falta inicial» = esa revisión no se ha registrado.
-- **N.º inconsistentes:** cuántos son.
-- **Resueltos, Persisten, Nuevos:** como en los indicadores clave, pero solo de ese CE.
+**Qué muestra**
+Una fila por CE con **qué indicadores** quedaron inconsistentes en cada revisión, ordenada de más a menos pendientes.
 
-**Cómo usarla:** para indicar a cada CE qué corregir. La columna «corregida» es lo que sigue pendiente.
+**Columnas**
+- **Indicadores con inconsistencia (inicial / corregida):** los códigos, p. ej. «C1.2, C4.3».
+  - «Ninguno» = todos los indicadores de esa revisión quedaron correctos.
+  - «Falta inicial» / «Falta corregida» = esa revisión aún no se registra.
+- **N.º inconsistentes (inicial / corregida):** cuántos indicadores son.
+- **Resueltos:** inconsistentes en la inicial y correctos en la corregida.
+- **Persisten:** inconsistentes en ambas.
+- **Nuevos:** correctos en la inicial e inconsistentes en la corregida.
+
+Ejemplo: inicial «C1.2, C4.3, C5.4» y corregida «C4.3» → Resueltos 2, Persisten 1, Nuevos 0.
+
+**Cómo usarla**
+- La columna **corregida** es lo que sigue pendiente: es lo que hay que pedirle al CE. Si aún no hay corregida, lo
+  pendiente es la columna inicial.
+- Qué dato exacto falló se ve en «Detalle de cada indicador (antes y después)».
+- Se descarga en Excel con el botón de abajo.
 """),
     "reg_por_indicador": ("del gráfico", """
-Por cada indicador, dos barras: cuántos CE lo tuvieron **inconsistente** en la revisión **inicial** (naranja) y en la
-**corregida** (azul).
+**Qué muestra**
+Por cada indicador (C1.1, C1.2, …), dos barras:
+- **Naranja:** cuántos CE lo tuvieron **inconsistente** en la revisión **inicial**.
+- **Azul:** cuántos lo tienen inconsistente en la **corregida**.
 
-Muestra qué indicadores les cuestan más a los CE y si mejoran después de la corrección.
+**Cómo leerlo**
+- Una barra naranja alta = indicador que a muchos CE les cuesta reportar bien.
+- Si la azul es mucho más baja que la naranja, los CE corrigieron ese indicador.
+- Si la azul es igual o mayor, el error se mantiene o aparece al corregir.
 
-**Cuidado:** mientras pocos CE tengan la corregida registrada, la barra azul será baja aunque no haya mejora. Al pasar el
-cursor se ve cuántos CE tienen esa revisión registrada y el % de CE con inconsistencia sobre ellos (este % sí es
-comparable entre las dos revisiones).
+**Cuidado al comparar**
+La barra azul solo cuenta los CE que ya tienen la corregida registrada; mientras sean pocos, será baja aunque no haya
+mejora. Por eso, al pasar el cursor se ve:
+- cuántos CE tienen esa revisión registrada;
+- el **% de CE con inconsistencia** sobre ellos. Este % sí se puede comparar entre las dos revisiones.
+
+Ejemplo: C4.3 inconsistente en 30 de 100 CE en la inicial (30 %) y en 3 de 20 en la corregida (15 %). La mejora real es
+de 30 % a 15 %, no de 30 a 3.
 """),
     "reg_mapa": ("del gráfico", """
-Un cuadro por **CE (filas)** e **indicador (columnas)**, con el color de su resultado:
-- Verde oscuro **Resuelta**, verde **Correcto en ambas**, verde muy claro **Correcto (sin revisión corregida)**.
-- Rojo **Persiste**, naranja **Nueva inconsistencia**, rosado **Sin revisión corregida** (inconsistente en la inicial y
-  falta la corregida).
-- Gris **Sin revisión inicial**.
+**Qué muestra**
+Un cuadro por cada **CE (filas)** e **indicador (columnas)**, pintado según el resultado del antes y después:
 
-Los CE van de más a menos pendientes (rojo, naranja y rosado). Una **columna con mucho rojo** señala un indicador que a
-los CE les cuesta reportar bien. El interruptor de arriba deja solo los CE con pendientes. El cursor muestra el estado
-inicial y el corregido, y quién registró cada revisión.
+| Color | Resultado | Significado |
+|---|---|---|
+| Verde oscuro | Resuelta | Inconsistente en la inicial, correcto en la corregida. |
+| Verde | Correcto en ambas | Sin errores. |
+| Verde muy claro | Correcto (sin revisión corregida) | Correcto en la inicial; falta la corregida. |
+| Rojo | Persiste | Inconsistente en las dos revisiones. |
+| Naranja | Nueva inconsistencia | Correcto en la inicial, inconsistente en la corregida. |
+| Rosado | Sin revisión corregida | Inconsistente en la inicial; falta la corregida. |
+| Gris | Sin revisión inicial | Solo existe la corregida. |
+
+Rojo, naranja y rosado son los **pendientes**.
+
+**Orden y filtro**
+Los CE van de más a menos pendientes. Con más de 30 CE, el interruptor «Mostrar solo los CE con inconsistencias
+pendientes» viene activado; desactívelo para ver todos.
+
+**Cómo leerlo**
+- Una **fila** con mucho rojo = CE que necesita acompañamiento.
+- Una **columna** con mucho rojo = indicador que a los CE les cuesta reportar bien.
+
+Pase el cursor sobre un cuadro para ver el estado inicial y el corregido, cuántos pendientes tiene el CE y quién
+registró cada revisión y cuándo.
 """),
     "reg_matriz": ("de la tabla", """
-La misma información del mapa, con símbolos: una fila por CE y una columna por indicador.
+**Qué muestra**
+La misma información del mapa de colores, en tabla y con símbolos: una fila por CE y una columna por indicador.
 
-✅ correcto en ambas · ❌→✅ resuelta · ❌→❌ persiste · ✅→❌ nueva inconsistencia · «❌ (falta corregida)» o
-«✅ (falta corregida)» = solo hay revisión inicial · «(solo corregida)» = falta la inicial.
+| Símbolo | Significado |
+|---|---|
+| ✅ | Correcto en ambas revisiones. |
+| ❌→✅ | Resuelta. |
+| ❌→❌ | Persiste. |
+| ✅→❌ | Nueva inconsistencia. |
+| ❌ (falta corregida) | Inconsistente en la inicial; falta la corregida. |
+| ✅ (falta corregida) | Correcto en la inicial; falta la corregida. |
+| (solo corregida) | Falta la revisión inicial. |
+| Celda vacía | Ese indicador no se registró para el CE. |
 
-Útil para revisar un CE completo de un vistazo o descargarla en Excel.
+**Cómo usarla**
+Para revisar un CE completo de un vistazo, o para descargarla en Excel y filtrar por indicador. A diferencia del mapa,
+aquí aparecen todos los CE (no se aplica el interruptor de pendientes).
 """),
     "reg_por_ce": ("de la tabla", """
-Una fila por CE, con el registro más reciente de cada revisión:
-- **Fecha inicial / corregida.**
-- **Indicadores correctos**, **indicadores con inconsistencia** y **% correctos** en cada revisión (vacío si esa revisión
-  no existe).
-- **Resueltas, Persisten, Nuevas:** pares CE–indicador según el antes y después.
+**Qué muestra**
+Una fila por CE con el resumen de cada revisión; se usa el registro más reciente de cada tipo.
 
-Sirve para comparar el avance de cada CE.
+**Columnas de la inicial y de la corregida**
+- **Fecha:** cuándo se registró.
+- **Indicadores correctos:** cuántos quedaron «Correcto».
+- **Indicadores con inconsistencia:** cuántos quedaron «Inconsistente».
+- **% correctos:** correctos ÷ indicadores registrados × 100.
+
+Si una revisión no existe, sus columnas quedan vacías.
+
+**Columnas del antes y después**
+- **Resueltas, Persisten, Nuevas:** pares CE–indicador al comparar la inicial con la corregida (vea «Indicadores
+  clave»).
+
+Ejemplo: inicial con 16 de 20 correctos (80 %) y corregida con 19 de 20 (95 %) → Resueltas 3, Persisten 1.
+
+**Cómo usarla**
+Para comparar el avance de los CE entre sí: ordene por «% correctos (corregida)» o por «Persisten». Se descarga en Excel
+con el botón de abajo.
 """),
     "reg_por_ind": ("de la tabla", """
-Una fila por indicador:
-- **CE evaluados:** CE con alguna revisión de ese indicador.
+**Qué muestra**
+Una fila por indicador con cuántos CE tuvieron problemas en cada revisión. Es la tabla del gráfico «Indicadores con
+inconsistencia: inicial vs corregida».
+
+**Columnas**
+- **CE evaluados:** CE con alguna revisión registrada de ese indicador.
 - **CE con revisión inicial / corregida:** cuántos tienen cada revisión.
-- **CE con inconsistencia** y **% CE con inconsistencia** en cada revisión. El % se calcula solo sobre los CE que tienen
-  esa revisión, para que la corregida no parezca mejor solo porque hay pocas registradas.
-- **Resueltas, Persisten, Nuevas.**
+- **CE con inconsistencia (inicial / corregida):** cuántos quedaron «Inconsistente».
+- **% CE con inconsistencia (inicial / corregida):** CE con inconsistencia ÷ CE con esa revisión × 100.
+- **Resueltas, Persisten, Nuevas:** pares CE–indicador del antes y después.
+
+**Por qué el % se calcula así**
+Se divide solo entre los CE que tienen esa revisión, para que la corregida no parezca mejor solo porque hay pocas
+registradas. Ejemplo: 30 de 100 CE inconsistentes en la inicial (30 %) y 3 de 20 en la corregida (15 %).
+
+**Cómo usarla**
+Ordene por «% CE con inconsistencia (inicial)» para ver qué indicadores requieren más orientación a los equipos
+directivos.
 """),
     "reg_detalle": ("de la tabla", """
-Una fila por CE e indicador con todo el antes y después: estado inicial y corregido, resultado, cuántos datos
-inconsistentes hubo en cada revisión, fecha y correo de quien registró cada una, y el **detalle** (qué dato no coincidió
-y con qué valores).
+**Qué muestra**
+La tabla más completa: una fila por CE e indicador con todo el antes y después.
 
-Es la tabla más completa: úsela para preparar la retroalimentación a un CE (busque su código con la lupa de la tabla o
-filtre en Excel).
+**Columnas**
+- **Código CE, Centro escolar, Indicador.**
+- **Estado inicial / Estado corregida:** «Correcto» o «Inconsistente» (vacío si esa revisión no existe).
+- **Resultado:** Correcto en ambas, Resuelta, Persiste, Nueva inconsistencia, Sin revisión corregida, etc.
+- **Datos inconsistentes (inicial / corregida):** cuántos datos de interés de ese indicador no coincidieron.
+- **Fecha** y **Registrado por** (correo) de cada revisión.
+- **Detalle inicial / corregida:** qué dato no coincidió y con qué valores. Ejemplo: «Corregir en la autoevaluación
+  (hoja «Datos de métricas», C5.3) «…»: se escribió 15 → debe colocarse 0, según Indicadores y Consolidado».
+
+**Cómo usarla**
+- Para preparar la retroalimentación a un CE: busque su código con la lupa de la tabla (arriba a la derecha) o
+  descárguela en Excel y filtre.
+- Para saber quién registró cada revisión y cuándo.
 """),
     # --- Análisis exhaustivo: panorama e índice ---
     "an_panorama": ("de los indicadores", """
-- **CE en la muestra:** CE de los grupos de capacitación más los que tienen archivo, según los filtros de grupo y líder.
-- **CE con archivo analizado:** cuántos tienen su autoevaluación inicial analizada (y el % de la muestra).
-- **Índice de efectividad promedio** y **mediana**, entre los CE con archivo. La mediana es el índice del CE del medio:
-  si es muy distinta del promedio, hay CE con valores extremos.
+**Qué muestran**
+Las cifras generales del llenado de las autoevaluaciones iniciales, según los filtros de grupo y líder elegidos arriba.
+
+- **CE en la muestra:** CE de los grupos de capacitación, más los CE con archivo que no estén en ningún grupo.
+- **CE con archivo analizado:** cuántos tienen su autoevaluación inicial analizada; debajo, el % de la muestra.
+- **Índice de efectividad promedio:** promedio del índice de los CE con archivo.
+- **Mediana del índice:** el índice del CE que queda en el medio al ordenarlos. Si es muy distinta del promedio, hay CE
+  con valores extremos que lo jalan hacia arriba o hacia abajo.
 - **CE completos (≥ 90):** CE con índice de 90 o más.
 
-El índice (0–100) es el promedio del % de campos requeridos llenos en cada hoja que le aplica al CE (detalle en el texto
-de abajo y en «¿Cómo se obtienen estos resultados?»).
+**Cómo se calcula el índice de un CE (0–100)**
+1. En cada hoja que le aplica se calcula el % de campos requeridos llenos: A, B, Datos de métricas, C Matriz, y F.1 y
+   F.2 solo si el CE tiene filas en esas tablas.
+2. El índice es el promedio de esos porcentajes.
+
+Ejemplo: A 100, B 50, Métricas 80, C 70, F.1 60 y sin filas en F.2 → (100 + 50 + 80 + 70 + 60) ÷ 5 = **72** (Casi
+completo).
+
+El texto gris de abajo detalla qué campos se exigen en cada hoja.
 """),
     "an_llenado_hoja": ("del gráfico", """
-Una barra por hoja del instrumento con el **promedio del puntaje de llenado** (0–100) de los CE con archivo. Ej.: 80 en
-«B. Equipo» = en promedio, los CE llenaron el 80 % de lo que pide esa hoja.
+**Qué muestra**
+Una barra por hoja del instrumento con el **promedio del puntaje de llenado** (0–100) de los CE con archivo.
+Ejemplo: 80 en «B. Equipo» = en promedio, los CE llenaron el 80 % de lo que pide esa hoja.
 
-F.1 y F.2 promedian solo los CE que tienen filas en esa tabla. La barra más baja es la hoja que más cuesta completar.
+**Qué se exige en cada hoja**
+
+| Hoja | Campos que cuentan |
+|---|---|
+| A. Datos generales | Todos menos Subdirector(a); el índice del año anterior solo si no es la primera autoevaluación. |
+| B. Equipo | Nombre, cargo y categorías a cargo de cada integrante anotado (sin integrantes = 0). |
+| Datos de métricas | Estado del dato elegido y, si es «Con dato», todos los valores de entrada. |
+| C Matriz | Evidencia escrita y prioridad elegida en cada subcategoría que no es N/A. |
+| F.1 Brechas | Causa principal y posibles acciones de cada brecha. |
+| F.2 Buenas prácticas | Práctica y «cómo se sostiene» de cada subcategoría en nivel 4. |
+
+**Cómo leerlo**
+F.1 y F.2 promedian solo los CE que tienen filas en esa tabla. La barra más baja es la hoja que más cuesta completar y
+donde conviene reforzar la orientación a los directores.
 """),
     "an_nivel_llenado": ("del gráfico", """
-Cuántos CE hay en cada nivel según su índice de efectividad: **Completo** 90–100, **Casi completo** 70–89,
-**Incompleto** 50–69, **Muy incompleto** menos de 50, y **Sin archivo** (CE de la muestra sin autoevaluación analizada).
+**Qué muestra**
+Cuántos CE de la muestra hay en cada nivel, según su índice de efectividad:
+
+| Nivel | Índice | Color |
+|---|---|---|
+| Completo | 90–100 | Verde oscuro |
+| Casi completo | 70–89 | Verde claro |
+| Incompleto | 50–69 | Naranja |
+| Muy incompleto | Menos de 50 | Rojo |
+| Sin archivo | — | Gris |
+
+«Sin archivo» son los CE de la muestra cuya autoevaluación inicial aún no se ha analizado: no se cargó en «Revisión
+del CE» ni se subió en esta pestaña.
+
+**Cómo leerlo**
+Lo ideal es que la mayoría quede en verde. Una barra gris alta indica que faltan autoevaluaciones por cargar, no que
+estén mal llenadas. Pase el cursor para ver cuántos CE hay en cada nivel.
 """),
     "an_distribucion": ("del gráfico", """
-Histograma: cuántos CE con archivo tienen su índice en cada tramo de 10 puntos (0–10, 10–20, …, 90–100).
+**Qué muestra**
+Un histograma: cuántos CE con archivo tienen su índice de efectividad en cada tramo de 10 puntos (0–10, 10–20, …,
+90–100).
 
-Muestra si la mayoría de los CE se concentra en valores altos o bajos, o si están muy dispersos.
+**Cómo leerlo**
+- Barras concentradas a la derecha: la mayoría de los CE llenó casi todo.
+- Barras repartidas en todo el ancho: resultados muy desiguales entre los CE.
+- Barras a la izquierda: CE que dejaron gran parte del instrumento vacío y necesitan apoyo.
+
+Complementa al gráfico «CE por nivel de llenado»: aquí se ve, por ejemplo, si los «Casi completo» están más cerca de 70
+o de 89. Los CE sin archivo no aparecen. Pase el cursor sobre una barra para ver cuántos CE son.
 """),
     "an_cuadrantes": ("del gráfico", """
-Cuatro cuadrantes, uno por nivel de llenado (arriba Completo y Casi completo; abajo Incompleto y Muy incompleto), con el
-número y el % de CE de cada uno.
+**Qué muestra**
+Cuatro cuadrantes, uno por nivel de llenado:
+- arriba: **Completo** (90–100) y **Casi completo** (70–89);
+- abajo: **Incompleto** (50–69) y **Muy incompleto** (menos de 50).
 
-Cada **burbuja es un CE** con archivo. Dentro del cuadrante van de mayor a menor índice (de izquierda a derecha y de
-arriba abajo), y la burbuja es más grande cuanto mayor es el índice. En los cuadrantes con pocos CE, el índice se lee
-dentro de la burbuja. Pase el cursor sobre una burbuja para ver el CE, su grupo y sus líderes.
+Cada cuadrante indica cuántos CE tiene y qué % son de los CE con archivo.
+
+**Las burbujas**
+- Cada **burbuja es un CE** con archivo.
+- Dentro del cuadrante van de mayor a menor índice: de izquierda a derecha y de arriba abajo.
+- La burbuja es más grande cuanto mayor es el índice.
+- En los cuadrantes con pocos CE, las burbujas son más grandes y muestran el índice dentro.
+
+**Cómo usarlo**
+Pase el cursor sobre una burbuja para ver el código y el nombre del CE, su índice, su grupo de capacitación y sus
+líderes. Los CE del cuadrante «Muy incompleto» son los primeros a los que conviene dar acompañamiento. Los CE sin
+archivo no aparecen.
 """),
     "an_tabla_indice": ("de la tabla", """
-Una fila por CE de la muestra, de mayor a menor índice (los CE sin archivo al final):
+**Qué muestra**
+Una fila por CE de la muestra, de mayor a menor índice; los CE sin archivo van al final.
+
+**Columnas**
 - **Datos del CE:** código, nombre, grupo de capacitación, líderes de calidad, departamento y distrito.
-- **Origen del archivo** (página web o subido aquí), fecha, quién lo registró y nombre del archivo.
-- **Puntaje de cada hoja** (0–100, con barra), **Índice de efectividad** y **Nivel de llenado**.
-- **Datos de métricas consistentes:** % de indicadores «Correcto» en la primera revisión inicial registrada (vacío si el
-  CE no se ha registrado).
-- **Conteos:** integrantes del equipo; evidencias escritas en C y palabras promedio; brechas en F.1 con causas y acciones
-  escritas; buenas prácticas en F.2 con práctica y «cómo se sostiene» escritos.
+- **Origen del archivo:** «Página web (Revisión del CE)», «Subido en esta pestaña» o «Sin archivo»; con la fecha, quién
+  lo registró y el nombre del archivo.
+- **Puntaje de cada hoja** (0–100, con barra): A, B, Datos de métricas, C Matriz, F.1 y F.2. F.1 o F.2 quedan vacíos
+  si el CE no tiene filas en esa tabla.
+- **Índice de efectividad** y **Nivel de llenado.**
+- **Datos de métricas consistentes (revisión inicial, %):** % de indicadores «Correcto» en la primera revisión inicial
+  registrada del CE. Vacío si aún no se registra.
+- **Conteos:**
+  - integrantes del equipo (hoja B);
+  - evidencias escritas en la C Matriz y palabras promedio por evidencia escrita;
+  - brechas en F.1, y cuántas tienen causa y acciones escritas;
+  - buenas prácticas en F.2, y cuántas tienen práctica y «cómo se sostiene» escritos.
+
+Ejemplo: «Brechas en F.1» = 5 y «Causas escritas (F.1)» = 2 → el CE analizó la causa de solo 2 de sus 5 brechas.
+
+**Cómo usarla**
+Haga clic en un encabezado para ordenar, o use la lupa para buscar un CE. Se descarga en Excel con el botón de abajo.
 """),
     # --- Líderes de calidad ---
     "an_lideres_graf": ("del gráfico", """
-Una fila por líder de calidad. Cada CE cuenta para **todos** los integrantes del grupo que lo capacitó.
-- **Barra:** índice promedio de sus CE con archivo.
-- **Puntos:** el índice de cada uno de esos CE (muestran si los resultados son parejos o dispersos).
+**Qué muestra**
+Una fila por líder de calidad (facilitadores y apoyos de los grupos de capacitación):
+- **Barra azul claro:** índice promedio de sus CE con archivo.
+- **Puntos azul oscuro:** el índice de cada uno de esos CE.
 - **Entre paréntesis:** cuántos de sus CE asignados tienen archivo, p. ej. «(5 de 7)».
 
-Ordenado de mayor a menor promedio. Un promedio alto con pocos CE con archivo es menos representativo.
+**Cómo se asignan los CE**
+Cada CE pertenece a un grupo de capacitación (p. ej. AC-01) y cuenta para **todos** los integrantes de ese grupo. Si un
+grupo tiene 3 integrantes y 7 CE, cada integrante aparece con esos 7 CE.
+
+**Cómo leerlo**
+- Puntos juntos: resultados parejos entre sus CE.
+- Puntos muy separados: algunos CE llenaron bien y otros no.
+- Un promedio alto con pocos CE con archivo, p. ej. «(1 de 7)», es poco representativo.
+
+Ordenado de mayor a menor promedio. Pase el cursor sobre la barra o los puntos para ver los datos.
 """),
     "an_tabla_lideres": ("de la tabla", """
-Una fila por líder, ordenada por el índice promedio con los CE sin archivo contados como 0:
-- Grupo(s) de capacitación, **CE asignados**, **CE con archivo** y su %.
-- **Índice promedio (CE con archivo)** e **Índice promedio (asignados; sin archivo = 0)**: el segundo baja si faltan
-  autoevaluaciones de sus CE.
-- Índice mínimo y máximo, CE completos (≥ 90) y el promedio de cada hoja.
+**Qué muestra**
+Una fila por líder de calidad, ordenada por el índice promedio con los CE sin archivo contados como 0.
+
+**Columnas**
+- **Grupo(s) de capacitación** del líder.
+- **CE asignados**, **CE con archivo** y **% de CE con archivo.**
+- **Índice promedio (CE con archivo):** promedio solo de los CE con autoevaluación analizada.
+- **Índice promedio (asignados; sin archivo = 0):** promedio de todos sus CE, contando como 0 los que no tienen archivo.
+- **Índice mínimo y máximo** de sus CE con archivo.
+- **CE completos (≥ 90).**
+- **Promedio de cada hoja** (A, B, Datos de métricas, C Matriz, F.1 y F.2) entre sus CE con archivo.
+
+**Por qué hay dos promedios**
+Ejemplo: 4 CE asignados, 2 con archivo con índices 80 y 90.
+- Con archivo: (80 + 90) ÷ 2 = **85**.
+- Asignados: (80 + 90 + 0 + 0) ÷ 4 = **42.5**.
+
+El segundo baja cuando faltan autoevaluaciones de sus CE, así que refleja también el avance en la entrega.
 """),
     "an_grupos": ("de la tabla", """
-Una fila por grupo de capacitación (p. ej. AC-01): sus integrantes, los CE asignados, los CE con archivo y el índice
-promedio de esos CE. Ordenada de mayor a menor índice.
+**Qué muestra**
+Una fila por grupo de capacitación (p. ej. AC-01), ordenada de mayor a menor índice promedio.
+
+**Columnas**
+- **Líderes de calidad:** integrantes del grupo.
+- **CE asignados:** CE que capacitó el grupo (dentro de los filtros elegidos).
+- **CE con archivo:** cuántos tienen autoevaluación analizada.
+- **Índice promedio (CE con archivo):** promedio del índice de esos CE.
+
+**Cómo usarla**
+Para comparar los grupos entre sí. A diferencia de la tabla por líder, aquí cada CE cuenta una sola vez. Un grupo con
+pocos CE con archivo tiene un promedio poco representativo.
 """),
     # --- A-B Datos ---
     "an_a": ("del gráfico", """
-Por cada campo de «A. Datos generales», el **% de CE con archivo que lo llenó**. La barra más baja es el campo que más se
-deja vacío.
+**Qué muestra**
+Por cada campo de «A. Datos generales del Centro Escolar», el **% de CE con archivo que lo llenó**.
+Ejemplo: 85 en «Fecha de aplicación» = 85 de cada 100 CE escribieron la fecha.
 
-Subdirector(a) no cuenta en el índice (puede no existir) y el índice global del año anterior solo cuenta si no es la
-primera autoevaluación del CE.
+**Cuándo un campo cuenta como lleno**
+Si la celda a la derecha de su etiqueta (p. ej. a la derecha de «Nombre del CE») tiene algo escrito.
+
+**Campos que no siempre cuentan en el índice**
+- **Subdirector(a):** algunos CE no tienen; aparece en el gráfico, pero no baja el puntaje.
+- **Índice global del año anterior:** solo se exige si el CE respondió «No» en «¿Es la primera autoevaluación del CE?».
+
+**Cómo leerlo**
+La barra más baja es el campo que más se deja vacío; conviene recordarlo en la orientación a los directores.
 """),
     "an_b": ("del gráfico y la tabla", """
-- **Gráfico:** cuántos CE anotaron 0, 1, 2… integrantes en el cuadro «B. Equipo».
-- **Integrantes promedio:** por CE con archivo.
+**Qué muestra**
+El llenado del cuadro «B. Equipo que participa en la autoevaluación».
+
+**El gráfico**
+Cuántos CE anotaron 0, 1, 2, 3… integrantes. Una barra en 0 = CE que dejaron el cuadro vacío (su puntaje de B es 0).
+
+**Las cifras**
+- **Integrantes promedio:** integrantes anotados por CE con archivo.
 - **Filas completas:** % de integrantes con nombre, cargo y categorías a cargo.
-- **Sin «Categorías a cargo»:** % de integrantes sin ese dato.
-- **Tabla:** los 10 cargos más escritos y cuántos integrantes los tienen; «(SIN CARGO)» = cargo vacío.
+- **Sin «Categorías a cargo»:** % de integrantes a los que les falta ese dato.
+
+**La tabla**
+Los 10 cargos más escritos y cuántos integrantes los tienen. Se pasan a mayúsculas para que «Docente» y «DOCENTE»
+cuenten igual. «(SIN CARGO)» = integrante con el cargo vacío.
+
+**Cómo se calcula el puntaje de B**
+Cada integrante aporta 3 campos: nombre, cargo y categorías a cargo. Ejemplo: 4 integrantes = 12 campos; si llenó 9 →
+**75**.
 """),
     # --- Datos de métricas ---
     "an_estado": ("del gráfico", """
-Por subcategoría (C1.1, C1.2…), cómo se reparten los CE con archivo según el **estado del dato** elegido en «Datos de
-métricas» (la barra completa = 100 % de los CE):
-- **Con dato** (azul): el CE dice tener el dato y debe escribir sus valores de entrada.
-- **Sin registro** (naranja claro) y **No disponible** (gris): el CE indica que no tiene el dato.
-- **Sin elegir** (rojo): dejó el estado vacío.
+**Qué muestra**
+Por subcategoría (C1.1, C1.2, …), cómo se reparten los CE con archivo según el **estado del dato** que eligieron en la
+hoja «Datos de métricas». Cada barra completa es el 100 % de los CE.
 
-Pase el cursor para ver cuántos CE hay en cada parte. Mucho rojo = subcategoría que los CE no completan.
+| Color | Estado | Significado |
+|---|---|---|
+| Azul | Con dato | El CE tiene el dato y debe escribir sus valores de entrada. |
+| Naranja claro | Sin registro | El CE no registró ese dato. |
+| Gris | No disponible | El dato no está disponible para el CE. |
+| Rojo | Sin elegir | El CE dejó el estado vacío. |
+
+**Cómo leerlo**
+- Mucho rojo = subcategoría que los CE no completan; el estado vacío hace que la métrica quede incompleta.
+- Mucho naranja o gris = dato que muchos CE no tienen; puede indicar un problema con la fuente del dato.
+
+Pase el cursor para ver cuántos CE hay en cada parte. Los nombres de los CE están en los cuadros de abajo.
 """),
     "an_completas": ("del gráfico", """
-**Qué mide:** si el CE llenó cada métrica como pide el instrumento. No revisa si el dato es correcto; eso lo muestra
-«Consistencia con el archivo de Indicadores».
+**Qué mide**
+Si el CE llenó cada métrica como pide el instrumento. **No revisa si los datos son correctos**; eso lo muestra el
+gráfico «Consistencia con el archivo de Indicadores».
 
-Una métrica es **Completa** cuando:
-- el estado es «Con dato» y están escritos **todos** sus valores de entrada, o
-- el estado es «Sin registro» o «No disponible» (no se exigen valores).
+**Cuándo una métrica cuenta como «Completa»**
+Se revisa cada subcategoría (C1.1, C1.2, …) de la hoja «Datos de métricas» de cada CE:
 
-Es **Incompleta** si el estado quedó «Sin elegir», o si es «Con dato» y falta al menos un valor. Los valores de entrada
-son las filas del bloque entre el código de la subcategoría y «Resultado de la métrica» (este se calcula solo y no
-cuenta).
+| Estado del dato elegido | Valores de entrada | Resultado |
+|---|---|---|
+| Con dato | Todos escritos | ✅ Completa |
+| Con dato | Falta al menos uno | ❌ Incompleta |
+| Sin registro o No disponible | No se exigen | ✅ Completa |
+| Sin elegir (estado vacío) | Da igual | ❌ Incompleta |
 
-**Barra:** % de CE con la métrica completa en cada subcategoría. Es la misma regla del puntaje de «Datos de métricas»
-en el índice de efectividad.
+- **Valores de entrada:** las filas del bloque entre el código de la subcategoría y «Resultado de la métrica».
+- **Cuándo cuenta como escrito:** si su celda de la columna C tiene algo.
+- **El resultado no se revisa:** «Resultado de la métrica» se calcula solo, así que no cuenta.
+
+**El gráfico**
+Muestra, por subcategoría, el % de CE con la métrica completa. Por ejemplo, 60 en C2.4 quiere decir que 6 de cada 10 CE
+llenaron bien ese bloque. Una barra baja señala una métrica que a los CE les cuesta completar.
+
+Es la misma regla que da el puntaje de «Datos de métricas» dentro del índice de efectividad: el puntaje de un CE es el %
+de sus subcategorías completas.
 """),
     "an_consistencia": ("del gráfico", """
-Por subcategoría, el **% de CE revisados cuyo indicador quedó «Correcto»** en su **primera** revisión inicial
-registrada en «Registro de revisiones»: lo escrito en la autoevaluación coincide con el archivo de Indicadores y con el
-consolidado.
+**Qué mide**
+Si los datos que el CE escribió en «Datos de métricas» son **correctos**: si coinciden con su archivo de
+**Indicadores** y con el **Consolidado**. Es el complemento de «Métricas completas», que solo revisa si se llenaron.
 
-Solo cuentan los CE que ya tienen revisión inicial registrada (el cursor muestra cuántos). A diferencia de «Métricas
-completas», aquí sí se revisa que el dato sea correcto. Con filtro de grupo o líder, se calcula solo con sus CE.
+**De dónde sale**
+De la pestaña «Registro de revisiones». Se usa la **primera** revisión inicial registrada de cada CE (la entrega
+original). En ella, cada indicador quedó:
+- **Correcto:** todos sus datos de interés coinciden (con las tolerancias de redondeo explicadas en esa pestaña);
+- **Inconsistente:** al menos un dato no coincide.
+
+**El gráfico**
+Por subcategoría, el **% de CE revisados cuyo indicador quedó «Correcto»**.
+Ejemplo: 75 en C1.2 con 40 CE revisados = 30 CE escribieron bien ese dato y 10 no.
+
+**Cuidado**
+- Solo cuentan los CE con revisión inicial registrada; el cursor muestra cuántos son. Un % con pocos CE revisados es
+  poco representativo.
+- Con filtro de grupo o líder, se calcula solo con sus CE.
+- Si un CE se volvió a registrar después, aquí sigue contando la primera revisión; la pestaña «Registro de revisiones»
+  usa la más reciente.
 """),
     "cu_estado": ("de los cuadros", """
-- **Conteo:** por subcategoría, cuántos CE eligieron cada estado del dato (Con dato, Sin registro, No disponible, Sin
-  elegir) y el total.
-- **Lista:** una fila por CE y subcategoría con el estado, los **valores de entrada** (cuántos pide el bloque) y los
-  **valores llenos** (cuántos escribió el CE), más el grupo de capacitación y los líderes de calidad.
+**Qué muestran**
+El desglose del gráfico «Estado del dato elegido por subcategoría», con los nombres de los CE.
 
-Los filtros de este cuadro (subcategoría, estado, grupo y líder) cambian las dos tablas. Ej.: estado «Sin elegir» y un
-grupo = CE de ese grupo que deben elegir el estado.
+**Conteo**
+Por subcategoría, cuántos CE eligieron cada estado (Con dato, Sin registro, No disponible y Sin elegir), y el total.
+Ejemplo: C2.4 con Con dato 30, Sin registro 5, No disponible 0 y Sin elegir 3 → 38 CE.
+
+**Lista de CE**
+Una fila por CE y subcategoría, con:
+- el **estado del dato** elegido;
+- **valores de entrada:** cuántos valores pide el bloque;
+- **valores llenos:** cuántos escribió el CE;
+- código, nombre del CE, grupo de capacitación y líderes de calidad.
+
+**Filtros**
+Los filtros de este cuadro (subcategoría, estado, grupo y líder) cambian solo estas dos tablas, no el gráfico.
+
+**Cómo usarlos**
+- Estado «Sin elegir» y un grupo = CE de ese grupo que deben elegir el estado.
+- Estado «Con dato»: compare «Valores de entrada» con «Valores llenos» para ver a quién le faltan datos.
+- Las dos tablas se descargan en Excel.
 """),
     "cu_completa": ("de los cuadros", """
-- **Conteo:** por subcategoría, cuántos CE la tienen **Completa** e **Incompleta**.
-- **Lista:** una fila por CE y subcategoría con la situación, el estado del dato, los valores de entrada que pide y los que
-  llenó, el grupo y los líderes. Si es «Con dato» con 4 valores de entrada y 2 llenos, faltan 2 datos; si el estado es
-  «Sin elegir», el CE no indicó si tenía el dato.
+**Qué muestran**
+El desglose del gráfico «Métricas completas», con los nombres de los CE. La regla de completa o incompleta es la del
+gráfico (vea su explicación).
 
-**Cómo usarlos:** filtre «Incompleta» y un grupo o líder para obtener la lista de correcciones; descárguela en Excel.
+**Conteo**
+Por subcategoría, cuántos CE la tienen **Completa**, cuántos **Incompleta**, y el total.
+
+**Lista de CE**
+Una fila por CE y subcategoría, con:
+- si está completa o incompleta;
+- el estado del dato elegido;
+- valores de entrada, es decir, cuántos pide el bloque;
+- valores llenos, es decir, cuántos escribió el CE;
+- código, nombre del CE, grupo de capacitación y líderes de calidad.
+
+Si la métrica es «Con dato» con 4 valores de entrada y 2 llenos, faltan 2 datos. Si el estado es «Sin elegir», el CE no
+indicó si tenía el dato.
+
+**Cómo usarlos**
+Para pedir correcciones a un grupo, filtre «Métrica» por **Incompleta** y el grupo o líder. La lista le da los CE y las
+subcategorías a completar, y se descarga en Excel.
 """),
     "cu_consistencia": ("de los cuadros", """
-- **Conteo:** por subcategoría, cuántos CE quedaron **Correcto** o **Inconsistente** en su primera revisión inicial
-  registrada.
-- **Lista:** una fila por CE y subcategoría revisada, con el resultado, el grupo y los líderes.
+**Qué muestran**
+El desglose del gráfico «Consistencia con el archivo de Indicadores», con los nombres de los CE.
 
-Qué dato no coincidió se ve en «Registro de revisiones», tabla «Detalle de cada indicador» (que usa el registro más
-reciente de cada revisión).
+**Conteo**
+Por subcategoría, cuántos CE quedaron **Correcto** y cuántos **Inconsistente** en su primera revisión inicial
+registrada, y el total de CE revisados.
+
+**Lista de CE**
+Una fila por CE y subcategoría revisada, con el resultado (Correcto o Inconsistente), el código y el nombre del CE, el
+grupo de capacitación y los líderes de calidad.
+
+**Qué no muestran**
+Qué dato exacto no coincidió. Eso está en «Registro de revisiones», tabla «Detalle de cada indicador (antes y
+después)». Esa tabla usa el registro **más reciente** de cada revisión; estos cuadros, el **primero**.
+
+**Cómo usarlos**
+Filtre «Inconsistente» y un grupo o líder para saber qué CE de ese grupo escribieron datos que no coinciden con sus
+Indicadores. Los CE sin revisión inicial registrada no aparecen.
 """),
     # --- C Matriz ---
     "an_nivel": ("del gráfico", """
-Por subcategoría, cómo se reparten los CE con archivo según el **nivel** que la hoja «C Matriz» calcula sola con el
-resultado de la métrica:
-- **1** (rojo) y **2** (naranja claro): brechas; pasan a la tabla F.1.
-- **3** (verde claro) y **4** (verde oscuro); el nivel 4 pasa a la tabla F.2 (buenas prácticas).
-- **N/A** (gris): la subcategoría no aplica al CE.
-- **Sin nivel**: la celda quedó vacía o sin número (por lo general, porque la métrica no tiene resultado).
+**Qué muestra**
+Por subcategoría, cómo se reparten los CE con archivo según el **nivel** (1 a 4) que la hoja «C Matriz» calcula sola a
+partir del resultado de la métrica. Cada barra es el 100 % de los CE.
 
-Pase el cursor para ver cuántos CE hay en cada nivel.
+| Color | Nivel | Qué pasa después |
+|---|---|---|
+| Rojo | 1 | Brecha: pasa a la tabla F.1 (primero). |
+| Naranja claro | 2 | Brecha: pasa a la tabla F.1 (después de las de nivel 1). |
+| Verde claro | 3 | No pasa a F.1 ni a F.2. |
+| Verde oscuro | 4 | Buena práctica: pasa a la tabla F.2. |
+| Gris | N/A | La subcategoría no aplica al CE. |
+| Gris muy claro | Sin nivel | La celda quedó vacía o sin número; por lo general la métrica no tiene resultado porque faltan datos. |
+
+**Cómo leerlo**
+- Mucho rojo y naranja = subcategoría donde la mayoría de los CE tiene brechas.
+- Mucho «Sin nivel» = CE que no completaron los datos de esa métrica (compárelo con «Métricas completas»).
+
+Pase el cursor para ver cuántos CE hay en cada nivel. Los nombres de los CE están en los cuadros de abajo.
 """),
     "an_prioridad": ("del gráfico", """
-Por subcategoría, si el líder de calidad y el Director la marcaron como **prioridad en el plan**: **Sí** (azul oscuro),
-**No** (azul claro) o **Vacía** (rosado: no eligieron). No incluye las subcategorías en N/A.
+**Qué muestra**
+Por subcategoría, si el líder de calidad y el Director la marcaron como **prioridad en el plan** en la hoja «C
+Matriz». Cada barra es el 100 % de los CE, sin contar las subcategorías en N/A.
 
-Mucho rosado = decisión pendiente en esa subcategoría.
+| Color | Prioridad | Significado |
+|---|---|---|
+| Azul oscuro | Sí | La subcategoría entra en el plan. |
+| Azul claro | No | Se decidió no priorizarla. |
+| Rosado | Vacía | No se eligió: decisión pendiente. |
+
+**Cómo leerlo**
+- Mucho rosado = subcategoría en la que los CE no tomaron la decisión. La prioridad vacía también baja el puntaje de la
+  C Matriz.
+- Conviene que las subcategorías con más brechas (nivel 1 y 2) tengan más «Sí». Para revisarlo CE por CE, use la
+  columna «Nivel» del cuadro de prioridad.
+
+Pase el cursor para ver cuántos CE hay en cada parte.
 """),
     "cu_nivel": ("de los cuadros", """
-- **Conteo:** por subcategoría, cuántos CE están en Nivel 1, 2, 3, 4, N/A y Sin nivel, y el total.
-- **Lista:** una fila por CE y subcategoría con su nivel, el grupo de capacitación y los líderes de calidad.
+**Qué muestran**
+El desglose del gráfico «Nivel del CE (automático) por subcategoría», con los nombres de los CE.
 
-Ej.: una subcategoría y el nivel 1 = CE con esa brecha más marcada; agregue un líder para ver solo los suyos.
+**Conteo**
+Por subcategoría, cuántos CE están en Nivel 1, 2, 3, 4, N/A y Sin nivel, y el total.
+Ejemplo: C3.1 con Nivel 1 = 12 y Nivel 2 = 8 → 20 CE tienen esa brecha en F.1.
+
+**Lista de CE**
+Una fila por CE y subcategoría con su nivel, el código y el nombre del CE, el grupo de capacitación y los líderes de
+calidad.
+
+**Cómo usarlos**
+- Una subcategoría y el Nivel 1 = CE con esa brecha más marcada.
+- Agregue un líder para ver solo sus CE.
+- «Sin nivel» = CE a los que les falta completar la métrica.
+- Las dos tablas se descargan en Excel.
 """),
     "cu_prioridad": ("de los cuadros", """
-- **Conteo:** por subcategoría (sin N/A), cuántos CE marcaron Sí, No o la dejaron Vacía.
-- **Lista:** una fila por CE y subcategoría con la prioridad, el **nivel** de esa subcategoría, el grupo y los líderes.
+**Qué muestran**
+El desglose del gráfico «Prioridad en el plan», con los nombres de los CE. Como en el gráfico, no se incluyen las
+subcategorías en N/A.
 
-Útil para revisar la coherencia: p. ej., subcategorías en nivel 1 marcadas «No» como prioridad, o prioridades vacías.
+**Conteo**
+Por subcategoría, cuántos CE marcaron **Sí**, **No** o la dejaron **Vacía**, y el total.
+
+**Lista de CE**
+Una fila por CE y subcategoría con la prioridad elegida, el **nivel** de esa subcategoría, el código y el nombre del
+CE, el grupo y los líderes.
+
+**Cómo usarlos para revisar la coherencia**
+
+| Nivel | Prioridad | Qué revisar |
+|---|---|---|
+| 1 o 2 | No | Brecha que no se priorizó: ¿hay una razón? |
+| 3 o 4 | Sí | Se prioriza algo que ya va bien. |
+| Cualquiera | Vacía | Decisión pendiente: pedir que la completen. |
+
+Filtre la prioridad y luego ordene la lista por «Nivel» (clic en el encabezado).
 """),
     "an_ev_vacias": ("del gráfico", """
-Por subcategoría, dos barras sobre la celda «Evidencia y razón del nivel» de la C Matriz:
+**Qué muestra**
+Por subcategoría, dos barras sobre la celda «Evidencia y razón del nivel» de la hoja «C Matriz»:
 - **Roja (Vacía):** % de CE con archivo que la dejaron vacía.
 - **Azul (Escrita):** % de CE que sí escribieron evidencia.
 
-Las dos suman 100 %. Junto a cada barra se lee el % y, entre paréntesis, **cuántos CE** son; el cursor muestra también
-el total de CE de la subcategoría. Se cuentan todas las subcategorías del CE, también las N/A (en el índice, las N/A no
-cuentan).
+Las dos suman 100 %.
+
+**Las etiquetas**
+Junto a cada barra se lee el % y, entre paréntesis, **cuántos CE** son. Ejemplo: «25 % (10)» en rojo y «75 % (30)» en
+azul = de 40 CE, 10 dejaron la evidencia vacía. El cursor muestra también el total de CE de la subcategoría.
+
+**Cuándo cuenta como escrita**
+Si la celda tiene al menos una palabra (letras o números).
+
+**Cómo leerlo**
+Una barra roja larga = subcategoría en la que los CE asignaron un nivel sin justificarlo. Aquí se cuentan todas las
+subcategorías, también las N/A; en el puntaje de la C Matriz las N/A no cuentan. Qué CE son se ve en los cuadros de
+abajo.
 """),
     "cu_evidencia": ("de los cuadros", """
-- **Conteo:** por subcategoría, cuántos CE dejaron la evidencia **Vacía** y cuántos la tienen **Escrita**, y el total.
-- **Lista:** una fila por CE y subcategoría con la situación de la evidencia, el **nivel** de la subcategoría, las
-  **palabras** escritas (0 = vacía), el grupo de capacitación y los líderes de calidad.
+**Qué muestran**
+El desglose del gráfico de evidencia vacía o escrita, con los nombres de los CE.
 
-**Cómo usarlos:** filtre «Vacía» y un grupo o líder para saber a qué CE pedirles la evidencia; o «Escrita» y ordene por
-palabras para encontrar evidencias muy cortas. Las N/A se incluyen, como en el gráfico; puede verlas en la columna Nivel.
+**Conteo**
+Por subcategoría, cuántos CE dejaron la evidencia **Vacía**, cuántos la tienen **Escrita**, y el total.
+
+**Lista de CE**
+Una fila por CE y subcategoría con:
+- la situación de la evidencia (Vacía o Escrita);
+- el **nivel** de la subcategoría (incluye N/A, como el gráfico);
+- las **palabras** escritas en la evidencia (0 = vacía);
+- código, nombre del CE, grupo de capacitación y líderes de calidad.
+
+**Cómo usarlos**
+- Filtre «Vacía» y un grupo o líder para saber a qué CE pedirles la evidencia.
+- Filtre «Escrita» y ordene por palabras para encontrar evidencias muy cortas (1 o 2 palabras), que probablemente no
+  explican el nivel.
+- Si no le interesan las N/A, identifíquelas con la columna «Nivel».
 """),
     "an_ev_palabras": ("del gráfico", """
-Diagrama de caja de cuántas palabras escribieron los CE en la evidencia (solo celdas con texto):
-- la **caja** abarca la mitad central de los CE (del 25 % al 75 %) y la **línea de adentro** es la mediana;
-- los **bigotes** llegan al mínimo y al máximo.
+**Qué muestra**
+Cuántas palabras escribieron los CE en «Evidencia y razón del nivel», por subcategoría. Solo cuentan las celdas con
+texto; las vacías están en el gráfico de la izquierda.
 
-Una caja muy a la izquierda indica evidencias muy cortas. Pase el cursor para ver los valores.
+**Cómo leer el diagrama de caja**
+- La **caja** abarca la mitad central de los CE: del CE en el 25 % al CE en el 75 %, ordenados por palabras.
+- La **línea de adentro** es la mediana: la mitad de los CE escribió menos y la otra mitad, más.
+- Los **bigotes** llegan al mínimo y al máximo.
+
+Ejemplo: caja de 5 a 20 con mediana 10 = la mitad central de los CE escribió entre 5 y 20 palabras, y lo típico son 10.
+
+**Cómo usarlo**
+Una caja pegada a la izquierda indica evidencias muy cortas, que difícilmente justifican el nivel. Un bigote muy largo
+indica algún CE con un texto mucho más extenso que el resto. Pase el cursor para ver los valores exactos.
+
+**Cómo se cuentan las palabras:** cada grupo seguido de letras o números es una palabra; por ejemplo, «85 % de
+asistencia» = 3 palabras.
 """),
     # --- F Análisis ---
-    "cu_f1_nivel": ("de los cuadros", """
-- **Conteo:** por subcategoría, cuántos CE la tienen como brecha en **nivel 1** y en **nivel 2**, y el total (igual
-  que el gráfico «Brechas por subcategoría y nivel»).
-- **Lista:** una fila por CE y brecha con el nivel, el **resultado obtenido** (en %), la **prioridad** elegida en F.1,
-  las **palabras** escritas en la causa principal y en las posibles acciones (0 = vacía), el grupo de capacitación y
-  los líderes de calidad.
-
-**Cómo usarlos:** filtre una subcategoría y el nivel 1 para ver los CE con la brecha más marcada, o un grupo o líder
-para revisar las brechas de sus CE; las columnas de palabras muestran si analizaron la brecha.
-"""),
-    "cu_f1_resultado": ("de los cuadros", """
-Desglose del gráfico «Resultado obtenido en las brechas» por **tramos de 20 puntos** del resultado de la métrica:
-0–20 %, 20–40 %, 40–60 %, 60–80 %, 80–100 % y «Sin resultado» (la métrica no tiene resultado calculado).
-- **Conteo:** por subcategoría, cuántos CE con esa brecha quedaron en cada tramo, y el total.
-- **Lista:** una fila por CE y brecha con el tramo, el **resultado** exacto (en %), el nivel, la prioridad, el grupo y
-  los líderes.
-
-**Cómo usarlos:** filtre el tramo «0–20 %» para encontrar los CE más rezagados en cada subcategoría.
-"""),
     "f1_nivel": ("del gráfico", """
-Por subcategoría, cuántos CE la tienen como **brecha** en la tabla F.1, separados por nivel 1 (rojo) y 2 (naranja).
-F.1 se llena sola con las subcategorías en nivel 1 y 2. Las barras más largas son las brechas más comunes.
+**Qué muestra**
+Por subcategoría, cuántos CE la tienen como **brecha** en la tabla F.1 «Brechas priorizadas», separados por nivel:
+- **Rojo:** nivel 1.
+- **Naranja:** nivel 2.
+
+**De dónde salen las brechas**
+La tabla F.1 se llena sola con las subcategorías que la C Matriz dejó en nivel 1 y luego las de nivel 2. El CE solo
+debe escribir la causa principal y las posibles acciones.
+
+**Cómo leerlo**
+Las barras más largas son las brechas más comunes entre los CE: temas donde conviene un apoyo común. Mucho rojo indica
+una brecha marcada. Ejemplo: C3.1 con 12 en rojo y 8 en naranja = 20 CE tienen esa brecha.
+
+Pase el cursor para ver los números. Los nombres de los CE están en los cuadros de abajo.
 """),
     "f1_resultado": ("del gráfico", """
-Cada punto es un CE con esa brecha, ubicado según el **resultado obtenido** en la métrica (en %) y coloreado por nivel
-(1 rojo, 2 naranja). Muestra qué tan bajos son los resultados y si hay CE muy por debajo del resto. Pase el cursor para
-ver el CE.
+**Qué muestra**
+Cada **punto es un CE** con esa brecha, ubicado según el **resultado obtenido** en la métrica (en %) y coloreado por
+nivel: **rojo** nivel 1, **naranja** nivel 2.
+
+**Cómo leerlo**
+- Puntos amontonados a la izquierda = la mayoría de los CE con esa brecha tiene resultados muy bajos.
+- Un punto lejos del resto = CE con un resultado muy distinto a los demás; conviene revisarlo.
+- Los puntos son semitransparentes: un punto más oscuro indica varios CE con el mismo resultado.
+
+Los CE sin resultado calculado no aparecen aquí; en el cuadro por tramos se cuentan como «Sin resultado».
+
+Pase el cursor sobre un punto para ver el CE, la subcategoría, el nivel y el resultado exacto.
 """),
     "f1_vacias": ("del gráfico", """
-Por subcategoría, cuatro barras sobre las brechas de F.1 (cada brecha es un CE):
-- **Causa principal identificada:** vacía (rojo) y escrita (azul oscuro).
-- **Posibles acciones:** vacía (naranja) y escrita (azul claro).
+**Qué muestra**
+Por subcategoría, cuatro barras sobre las brechas de la tabla F.1 (cada brecha es un CE):
 
-La vacía y la escrita de una misma columna suman 100 %. Junto a cada barra se lee el % y, entre paréntesis, **cuántos
-CE** son; el cursor muestra también el total de CE con esa brecha. Una barra roja o naranja alta indica que los CE
-tienen la brecha, pero no la analizaron. Qué CE son se ve en los cuadros de abajo (columnas de palabras; 0 = vacía).
+| Color | Celda | Situación |
+|---|---|---|
+| Rojo | Causa principal identificada | Vacía |
+| Azul oscuro | Causa principal identificada | Escrita |
+| Naranja | Posibles acciones | Vacía |
+| Azul claro | Posibles acciones | Escrita |
+
+La vacía y la escrita de una misma celda suman 100 %.
+
+**Las etiquetas**
+Junto a cada barra se lee el % y, entre paréntesis, **cuántos CE** son. Ejemplo: en una subcategoría con 20 brechas,
+«40 % (8)» en rojo y «60 % (12)» en azul oscuro = 8 CE no escribieron la causa. El cursor muestra también el total de
+CE con esa brecha.
+
+**Cuándo cuenta como escrita**
+Si la celda tiene al menos una palabra.
+
+**Cómo leerlo**
+Una barra roja o naranja alta = los CE tienen la brecha, pero no la analizaron. Lo ideal es que dominen las barras
+azules. Qué CE son se ve en los cuadros de abajo (columnas de palabras; 0 = vacía).
 """),
     "f1_palabras": ("del gráfico", """
-Diagrama de caja de las palabras escritas en la **causa** (azul oscuro) y en las **acciones** (azul claro), solo celdas
-con texto: la caja es la mitad central de los CE, la línea de adentro la mediana y los bigotes el mínimo y el máximo.
-Textos muy cortos sugieren un análisis poco desarrollado.
+**Qué muestra**
+Cuántas palabras escribieron los CE en la **causa principal** (azul oscuro) y en las **posibles acciones** (azul
+claro) de cada brecha, por subcategoría. Solo cuentan las celdas con texto; las vacías están en el gráfico de la
+izquierda.
+
+**Cómo leer el diagrama de caja**
+- La **caja** abarca la mitad central de los CE (del 25 % al 75 %, ordenados por palabras).
+- La **línea de adentro** es la mediana: lo típico.
+- Los **bigotes** llegan al mínimo y al máximo.
+
+Ejemplo: acciones con caja de 3 a 12 y mediana 6 = la mayoría escribió las acciones en una sola frase corta.
+
+**Cómo usarlo**
+Textos muy cortos sugieren un análisis poco desarrollado: una causa de 2 o 3 palabras difícilmente explica la brecha.
+Para ver qué CE son, ordene por palabras la lista del cuadro «CE con brecha por nivel». Pase el cursor para ver los
+valores exactos.
+"""),
+    "cu_f1_nivel": ("de los cuadros", """
+**Qué muestran**
+El desglose del gráfico «Brechas por subcategoría y nivel», con los nombres de los CE.
+
+**Conteo**
+Por subcategoría, cuántos CE la tienen como brecha en **Nivel 1** y en **Nivel 2**, y el total.
+
+**Lista de CE**
+Una fila por CE y brecha con:
+- el **nivel** (1 o 2);
+- el **resultado obtenido** de la métrica, en %;
+- la **prioridad** elegida en F.1;
+- las **palabras** escritas en «Causa principal identificada» y en «Posibles acciones» (0 = vacía);
+- código, nombre del CE, grupo de capacitación y líderes de calidad.
+
+Ejemplo: Nivel 1, resultado 35 % y causa con 0 palabras = brecha marcada que el CE no analizó.
+
+**Cómo usarlos**
+- Una subcategoría y el Nivel 1 = CE con esa brecha más marcada.
+- Un grupo o líder = las brechas de sus CE.
+- Ordene por las columnas de palabras para encontrar brechas sin analizar (0).
+"""),
+    "cu_f1_resultado": ("de los cuadros", """
+**Qué muestran**
+El desglose del gráfico «Resultado obtenido en las brechas» por **tramos de 20 puntos** del resultado de la métrica:
+- **0–20 %, 20–40 %, 40–60 %, 60–80 % y 80–100 %:** el tramo donde cae el resultado. Un resultado justo en el límite va
+  al tramo de arriba (40 % va a 40–60 %); 100 % o más va a 80–100 %.
+- **Sin resultado:** la métrica no tiene resultado calculado (faltan datos).
+
+**Conteo**
+Por subcategoría, cuántos CE con esa brecha quedaron en cada tramo, y el total.
+Ejemplo: C3.1 con 0–20 % = 6 y 20–40 % = 4 → 10 CE tienen esa brecha con resultados por debajo de 40 %.
+
+**Lista de CE**
+Una fila por CE y brecha con el tramo, el **resultado** exacto en %, el nivel, la prioridad, el código y el nombre del
+CE, el grupo y los líderes.
+
+**Cómo usarlos**
+- Filtre «0–20 %» para encontrar los CE más rezagados en cada subcategoría.
+- Filtre «Sin resultado» para saber a qué CE les faltan datos para calcular la métrica.
+- Un resultado alto (80–100 %) con nivel 1 o 2 merece revisarse contra la rúbrica de esa subcategoría.
 """),
     "f2_cantidad": ("del gráfico", """
-Por subcategoría, dos barras con cuántos CE la tienen en **nivel 3** (verde claro) y en **nivel 4** (verde oscuro),
-según el nivel que calcula la hoja «C Matriz». Solo el nivel 4 pasa a la tabla F.2 (buenas prácticas para documentar
-y transferir); el nivel 3 muestra las subcategorías que están cerca de llegar a ser buena práctica.
+**Qué muestra**
+Por subcategoría, dos barras con cuántos CE la tienen en:
+- **Nivel 3** (verde claro): resultado bueno, cerca de ser buena práctica;
+- **Nivel 4** (verde oscuro): buena práctica; **pasa a la tabla F.2** para documentarla y transferirla.
 
-El número junto a cada barra es la cantidad de CE; el cursor lo muestra también.
-"""),
-    "cu_f2_nivel": ("de los cuadros", """
-- **Conteo:** por subcategoría, cuántos CE están en **Nivel 3** y en **Nivel 4**, y el total.
-- **Lista:** una fila por CE y subcategoría con el nivel, el **resultado obtenido** (en %), las **palabras** escritas en
-  F.2 en la práctica y en «cómo se sostiene» (solo nivel 4: vacío en nivel 3 porque no pasa a F.2; 0 = celda vacía),
-  el grupo de capacitación y los líderes de calidad.
+El número junto a cada barra es la cantidad de CE.
 
-**Cómo usarlos:** filtre el nivel 3 para ver los CE cercanos a una buena práctica, o el nivel 4 para revisar si la
-documentaron.
-"""),
-    "cu_f2_textos": ("de los cuadros", """
-Una fila de F.2 (buena práctica) se clasifica según sus dos textos:
-- **Ambas escritas:** práctica que explica el resultado y «cómo se sostiene sin acompañamiento» escritas.
-- **Solo la práctica escrita** / **Solo «cómo se sostiene» escrito:** falta uno de los dos.
-- **Ambas vacías:** el CE llegó al nivel 4, pero no documentó nada.
+**De dónde sale**
+Del nivel que calcula la hoja «C Matriz» de cada CE. La tabla F.2 del instrumento solo se llena con el nivel 4, por eso
+el nivel 3 se toma de la C Matriz.
 
-- **Conteo:** por subcategoría, cuántos CE hay en cada situación, y el total.
-- **Lista:** una fila por CE y buena práctica con la situación, las palabras de cada texto, el grupo y los líderes.
+**Cómo leerlo**
+- Barras de nivel 4 largas = temas en los que muchos CE pueden compartir su experiencia con otros.
+- Muchos CE en nivel 3 y pocos en 4 = subcategoría cerca de mejorar; un apoyo puntual puede llevarlos al nivel 4.
 
-**Cómo usarlos:** filtre «Ambas vacías» y un grupo o líder para saber a qué CE pedirles que documenten la práctica.
+Pase el cursor para ver los números. Los nombres de los CE están en los cuadros de abajo.
 """),
     "f2_metricas": ("de los indicadores", """
-- **Buenas prácticas listadas:** filas de F.2 sumando todos los CE con archivo.
-- **Con práctica escrita:** % de esas filas con «práctica que explica el resultado» escrita.
-- **Con «cómo se sostiene»:** % con «cómo se sostiene sin acompañamiento» escrito.
+**Qué muestran**
+- **Buenas prácticas listadas:** filas de la tabla F.2, sumando todos los CE con archivo (un CE con 3 subcategorías en
+  nivel 4 aporta 3).
+- **Con práctica escrita:** % de esas filas con «Práctica que explica el resultado» escrita.
+- **Con «cómo se sostiene»:** % con «Cómo se sostiene sin acompañamiento» escrito.
 
-Debajo: cuántos CE tienen al menos una subcategoría en nivel 4 y el promedio por CE.
+Debajo: cuántos CE tienen al menos una subcategoría en nivel 4 y cuántas tienen en promedio.
+
+Ejemplo: 40 buenas prácticas listadas y 30 % con práctica escrita = solo 12 de las 40 se documentaron.
+
+**Cómo leerlas**
+Un % bajo indica que los CE llegan al nivel 4, pero no explican cómo lo lograron, así que esa experiencia no se puede
+transferir a otros CE. El detalle por subcategoría está en el gráfico de celdas vacías y escritas.
 """),
     "f2_vacias": ("del gráfico", """
-Por subcategoría, cuatro barras sobre las buenas prácticas de F.2 (cada una es un CE en nivel 4):
-- **Práctica que explica el resultado:** vacía (rojo) y escrita (azul oscuro).
-- **Cómo se sostiene sin acompañamiento:** vacía (naranja) y escrita (azul claro).
+**Qué muestra**
+Por subcategoría, cuatro barras sobre las buenas prácticas de la tabla F.2 (cada una es un CE en nivel 4):
 
-La vacía y la escrita de una misma columna suman 100 %. Junto a cada barra se lee el % y, entre paréntesis, **cuántos
-CE** son; el cursor muestra también el total. Una barra roja o naranja alta = el CE llegó a nivel 4, pero no documentó
-cómo. Qué CE son se ve en los cuadros de abajo.
+| Color | Celda | Situación |
+|---|---|---|
+| Rojo | Práctica que explica el resultado | Vacía |
+| Azul oscuro | Práctica que explica el resultado | Escrita |
+| Naranja | Cómo se sostiene sin acompañamiento | Vacía |
+| Azul claro | Cómo se sostiene sin acompañamiento | Escrita |
+
+La vacía y la escrita de una misma celda suman 100 %.
+
+**Las etiquetas**
+Junto a cada barra se lee el % y, entre paréntesis, **cuántos CE** son. Ejemplo: en una subcategoría con 10 buenas
+prácticas, «70 % (7)» en rojo = 7 CE no explicaron su práctica. El cursor muestra también el total.
+
+**Cómo leerlo**
+Una barra roja o naranja alta = el CE llegó a nivel 4, pero no documentó cómo; esa experiencia no se puede transferir.
+Lo ideal es que dominen las barras azules. Qué CE son se ve en los cuadros de abajo.
 """),
     "f2_palabras": ("del gráfico", """
-Diagrama de caja de las palabras escritas en la **práctica** (azul oscuro) y en **cómo se sostiene** (azul claro), solo
-celdas con texto: la caja es la mitad central de los CE, la línea de adentro la mediana y los bigotes el mínimo y el
-máximo.
+**Qué muestra**
+Cuántas palabras escribieron los CE en la **práctica** (azul oscuro) y en **cómo se sostiene** (azul claro) de cada
+buena práctica, por subcategoría. Solo cuentan las celdas con texto.
+
+**Cómo leer el diagrama de caja**
+- La **caja** abarca la mitad central de los CE (del 25 % al 75 %, ordenados por palabras).
+- La **línea de adentro** es la mediana: lo típico.
+- Los **bigotes** llegan al mínimo y al máximo.
+
+**Cómo usarlo**
+Textos muy cortos difícilmente permiten que otro CE replique la práctica. Para ver qué CE son, ordene por palabras la
+lista de los cuadros de abajo. Pase el cursor para ver los valores exactos.
+"""),
+    "cu_f2_nivel": ("de los cuadros", """
+**Qué muestran**
+El desglose del gráfico «CE en nivel 3 y nivel 4 por subcategoría», con los nombres de los CE.
+
+**Conteo**
+Por subcategoría, cuántos CE están en **Nivel 3** y en **Nivel 4**, y el total.
+
+**Lista de CE**
+Una fila por CE y subcategoría con:
+- el **nivel** (3 o 4, según la C Matriz);
+- el **resultado obtenido** de la métrica, en %;
+- las **palabras** escritas en F.2 en la práctica y en «cómo se sostiene» (0 = vacía). En nivel 3 quedan vacías porque
+  esa subcategoría no pasa a F.2;
+- código, nombre del CE, grupo de capacitación y líderes de calidad.
+
+**Cómo usarlos**
+- Filtre el Nivel 3 para ver los CE cercanos a una buena práctica en cada subcategoría.
+- Filtre el Nivel 4 y ordene por palabras para revisar si documentaron su práctica.
+"""),
+    "cu_f2_textos": ("de los cuadros", """
+**Qué muestran**
+El desglose del gráfico de celdas vacías y escritas de F.2, con los nombres de los CE. Cada buena práctica se clasifica
+según sus dos textos:
+
+| Situación | Práctica que explica el resultado | Cómo se sostiene sin acompañamiento |
+|---|---|---|
+| Ambas escritas | Escrita | Escrita |
+| Solo la práctica escrita | Escrita | Vacía |
+| Solo «cómo se sostiene» escrito | Vacía | Escrita |
+| Ambas vacías | Vacía | Vacía |
+
+**Conteo**
+Por subcategoría, cuántos CE hay en cada situación, y el total.
+
+**Lista de CE**
+Una fila por CE y buena práctica con la situación, las palabras de cada texto, el código y el nombre del CE, el grupo y
+los líderes.
+
+**Cómo usarlos**
+Filtre «Ambas vacías» y un grupo o líder para saber a qué CE pedirles que documenten su práctica. Se descargan en Excel.
 """),
     "an_sub": ("de la tabla", """
-Una fila por subcategoría con lo principal de cada hoja:
-- **Métricas:** % con estado «Con dato», % completas y % de CE consistentes en la revisión inicial.
-- **C:** nivel promedio y % en nivel 1–2 (sin N/A), resultado promedio, % de evidencia vacía, palabras de las evidencias
-  escritas (promedio, mediana y máximo), % de prioridad vacía y % «Sí».
-- **F.1:** CE con la brecha, % de causa y de acciones vacías, y palabras promedio escritas.
-- **F.2:** CE con la buena práctica, % de práctica y de «cómo se sostiene» vacíos, y palabras promedio escritas.
+**Qué muestra**
+Una fila por subcategoría con lo principal de cada hoja, para ver en una sola fila cómo le fue a cada subcategoría. Los
+% se calculan sobre los CE con archivo, dentro de los filtros elegidos.
 
-Sirve para ver en una sola fila cómo le fue a cada subcategoría.
+**Datos de métricas**
+- **% con estado «Con dato».**
+- **% completas** (misma regla del gráfico «Métricas completas»).
+- **% de CE consistentes (revisión inicial)** (del gráfico de consistencia).
+
+**C Matriz**
+- **Nivel promedio (sin N/A)** y **% en nivel 1–2** (brechas).
+- **Resultado promedio** de la métrica, como fracción (0.65 = 65 %).
+- **% evidencia vacía**, y palabras de las evidencias escritas: promedio, mediana y máximo.
+- **% prioridad vacía** y **% prioridad «Sí»** (sin N/A).
+
+**F.1 Brechas priorizadas**
+- **CE con esta brecha.**
+- **% causa vacía** y **% acciones vacías**, y las palabras promedio escritas en cada una.
+
+**F.2 Buenas prácticas**
+- **CE con esta buena práctica** (nivel 4).
+- **% práctica vacía** y **% «cómo se sostiene» vacío**, y las palabras promedio escritas en cada una.
+
+**Cómo usarla**
+Ordene por una columna para encontrar las subcategorías más débiles, p. ej. por «C: % en nivel 1–2» o por «F.1: % causa
+vacía». Se descarga en Excel con el botón de abajo.
 """),
 }
 
