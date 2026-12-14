@@ -3304,8 +3304,13 @@ Cada punto es un CE con esa brecha, ubicado según el **resultado obtenido** en 
 ver el CE.
 """),
     "f1_vacias": ("del gráfico", """
-Por subcategoría, el **% de brechas de F.1 con la celda vacía** en «Causa principal identificada» (rojo) y en «Posibles
-acciones» (naranja). Una barra alta indica que los CE tienen la brecha, pero no la analizaron.
+Por subcategoría, cuatro barras sobre las brechas de F.1 (cada brecha es un CE):
+- **Causa principal identificada:** vacía (rojo) y escrita (azul oscuro).
+- **Posibles acciones:** vacía (naranja) y escrita (azul claro).
+
+La vacía y la escrita de una misma columna suman 100 %. Junto a cada barra se lee el % y, entre paréntesis, **cuántos
+CE** son; el cursor muestra también el total de CE con esa brecha. Una barra roja o naranja alta indica que los CE
+tienen la brecha, pero no la analizaron. Qué CE son se ve en los cuadros de abajo (columnas de palabras; 0 = vacía).
 """),
     "f1_palabras": ("del gráfico", """
 Diagrama de caja de las palabras escritas en la **causa** (azul oscuro) y en las **acciones** (azul claro), solo celdas
@@ -4039,9 +4044,39 @@ def caja_palabras(alt, df, y, x, orden_y, titulo, alto_fila=22):
     ).properties(height=alto_fila * max(1, d[y].nunique()),
                  autosize=alt.AutoSizeParams(type="fit-x", contains="padding"))
 
-def graficos_textos(alt, df, columnas, orden_y, nombre_filas, g1, g2, ayudas=None):
+def grafico_vacias_escritas(alt, largo, orden_col, orden_y, nombre_filas):
+    """Cuatro barras por subcategoría: % de celdas vacías (rojo / naranja) y con texto escrito (azul oscuro / azul
+    claro) de cada columna; la etiqueta muestra el % y, entre paréntesis, cuántos CE son."""
+    d = largo.assign(Situación=largo["Palabras"].gt(0).map({True: "escrita", False: "vacía"}))
+    d = d.groupby(["Subcategoría", "Columna", "Situación"]).size()
+    tot = largo.groupby(["Subcategoría", "Columna"]).size()
+    d = d.reindex(pd.MultiIndex.from_product([sorted(tot.index.get_level_values(0).unique()), orden_col,
+                                              ["vacía", "escrita"]],
+                                             names=["Subcategoría", "Columna", "Situación"]), fill_value=0
+                  ).reset_index(name="CE")
+    d["Total de CE"] = [int(tot.get((s, c), 0)) for s, c in zip(d["Subcategoría"], d["Columna"])]
+    d = d[d["Total de CE"] > 0]
+    d["% de CE"] = (100 * d["CE"] / d["Total de CE"]).round(1)
+    d["Celda"] = d["Columna"] + ": " + d["Situación"]
+    d["Etiqueta"] = d["% de CE"].map("{:.0f} %".format) + " (" + d["CE"].astype(str) + ")"
+    series = [f"{c}: {s}" for c in orden_col for s in ("vacía", "escrita")]
+    colores = ["#B42318", "#2E75B6", "#ED7D31", "#9DC3E6"][:len(series)]
+    base = alt.Chart(d).encode(
+        y=alt.Y("Subcategoría:N", sort=orden_y, title=None), yOffset=alt.YOffset("Celda:N", sort=series),
+        x=alt.X("% de CE:Q", title=f"% de {nombre_filas}", scale=alt.Scale(domain=[0, 118]),
+                axis=alt.Axis(values=list(range(0, 101, 20)))),
+        tooltip=["Subcategoría", "Columna", "Situación", "CE", "Total de CE", alt.Tooltip("% de CE:Q", format=".1f")])
+    barras = base.mark_bar().encode(color=alt.Color(
+        "Celda:N", title=None, sort=series, legend=alt.Legend(orient="bottom", columns=2, labelLimit=300),
+        scale=alt.Scale(domain=series, range=colores)))
+    textos = base.mark_text(align="left", dx=3, fontSize=9).encode(text="Etiqueta:N")
+    return (barras + textos).properties(height=56 * max(1, d["Subcategoría"].nunique()),
+                                        autosize=alt.AutoSizeParams(type="fit-x", contains="padding"))
+
+def graficos_textos(alt, df, columnas, orden_y, nombre_filas, g1, g2, ayudas=None, escritas=False):
     """Dos gráficos para columnas de texto por subcategoría: % de celdas vacías (g1) y palabras escritas (g2).
-    columnas = {columna de palabras: nombre que se muestra}; nombre_filas = «brechas» o «buenas prácticas»."""
+    columnas = {columna de palabras: nombre que se muestra}; nombre_filas = «brechas» o «buenas prácticas».
+    Con escritas=True, g1 muestra además las barras azules de las celdas con texto escrito (con % y n.º de CE)."""
     largo = df.melt(id_vars=["Código CE", "Subcategoría"], value_vars=list(columnas), var_name="Columna",
                     value_name="Palabras")
     largo["Columna"] = largo["Columna"].map(columnas)
@@ -4049,17 +4084,21 @@ def graficos_textos(alt, df, columnas, orden_y, nombre_filas, g1, g2, ayudas=Non
     nombres = " y ".join(orden_col)
     vac = (largo.assign(v=largo["Palabras"] == 0).groupby(["Subcategoría", "Columna"])["v"].mean() * 100
            ).reset_index(name="% vacías")
-    g1.markdown(f"**{nombres}: celdas vacías** (% de las {nombre_filas})")
+    g1.markdown(f"**{nombres}: celdas vacías** (rojo y naranja) **y con texto escrito** (azul) (% de las {nombre_filas})"
+                if escritas else f"**{nombres}: celdas vacías** (% de las {nombre_filas})")
     if ayudas:
         explicacion(ayudas[0], g1)
-    g1.altair_chart(alt.Chart(vac).mark_bar().encode(
-        y=alt.Y("Subcategoría:N", sort=orden_y, title=None), yOffset=alt.YOffset("Columna:N", sort=orden_col),
-        x=alt.X("% vacías:Q", scale=alt.Scale(domain=[0, 100]), title=f"% de {nombre_filas} con la celda vacía"),
-        color=alt.Color("Columna:N", title=None, legend=alt.Legend(orient="bottom", labelLimit=260),
-                        scale=alt.Scale(domain=orden_col, range=["#B42318", "#ED7D31"])),
-        tooltip=["Subcategoría", "Columna", alt.Tooltip("% vacías:Q", format=".1f")]).properties(
-            height=30 * max(1, vac["Subcategoría"].nunique()),
-            autosize=alt.AutoSizeParams(type="fit-x", contains="padding")), use_container_width=True)
+    if escritas:
+        g1.altair_chart(grafico_vacias_escritas(alt, largo, orden_col, orden_y, nombre_filas), use_container_width=True)
+    else:
+        g1.altair_chart(alt.Chart(vac).mark_bar().encode(
+            y=alt.Y("Subcategoría:N", sort=orden_y, title=None), yOffset=alt.YOffset("Columna:N", sort=orden_col),
+            x=alt.X("% vacías:Q", scale=alt.Scale(domain=[0, 100]), title=f"% de {nombre_filas} con la celda vacía"),
+            color=alt.Color("Columna:N", title=None, legend=alt.Legend(orient="bottom", labelLimit=260),
+                            scale=alt.Scale(domain=orden_col, range=["#B42318", "#ED7D31"])),
+            tooltip=["Subcategoría", "Columna", alt.Tooltip("% vacías:Q", format=".1f")]).properties(
+                height=30 * max(1, vac["Subcategoría"].nunique()),
+                autosize=alt.AutoSizeParams(type="fit-x", contains="padding")), use_container_width=True)
     g2.markdown(f"**{nombres}: palabras escritas** (solo celdas con texto)")
     if ayudas:
         explicacion(ayudas[1], g2)
@@ -4462,6 +4501,10 @@ def mostrar_analisis_exhaustivo():
                 tooltip=["Centro escolar", "Subcategoría", "Nivel", alt.Tooltip("Resultado:Q", format=".1%")]
             ).properties(height=22 * max(1, f_l["Subcategoría"].nunique()),
                          autosize=alt.AutoSizeParams(type="fit-x", contains="padding")), use_container_width=True)
+            g1, g2 = st.columns(2)
+            graficos_textos(alt, f_l, {"Palabras de la causa": "Causa principal identificada",
+                                       "Palabras de las acciones": "Posibles acciones"}, orden_sub, "brechas", g1, g2,
+                            ayudas=("f1_vacias", "f1_palabras"), escritas=True)
             f1_t = f_l.assign(**{"Resultado (%)": (f_l["Resultado"] * 100).round(1),
                                  "Tramo del resultado": f_l["Resultado"].map(tramo_resultado)})
             with st.expander("📋 Cuadros: CE con brecha por nivel en cada subcategoría (con grupo y líderes de "
@@ -4475,9 +4518,6 @@ def mostrar_analisis_exhaustivo():
                 cuadros_ce_por_categoria(f1_t, ce, "Tramo del resultado", list(TRAMOS_RESULTADO), orden_sub,
                                          "f1_resultado_c", extra=("Resultado (%)", "Nivel", "Prioridad"),
                                          etiqueta="tramo del resultado obtenido", ayuda="cu_f1_resultado")
-            g1, g2 = st.columns(2)
-            graficos_textos(alt, f_l, {"Palabras de la causa": "Causa principal identificada",
-                                       "Palabras de las acciones": "Posibles acciones"}, orden_sub, "brechas", g1, g2, ayudas=("f1_vacias", "f1_palabras"))
         else:
             st.caption("No hay brechas en la tabla F.1 de los archivos analizados (o los archivos no tienen los "
                        "resultados calculados: deben guardarse desde Excel o Google Sheets).")
