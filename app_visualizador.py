@@ -441,8 +441,10 @@ def leer_consolidado(contenido):
     return hojas
 
 def codigo_ce(libro):
-    m = re.search(r"\d{3,}", libro.get("centro", ""))
-    return m.group(0) if m else ""
+    """Código del CE. Algunos archivos lo escriben con espacio de miles («11 340», también espacio duro o
+    fino): se aceptan esos espacios entre dígitos y se quitan, para no leer «340» en lugar de «11340»."""
+    m = re.search(r"\d(?:[    ]?\d){2,}", libro.get("centro", ""))
+    return re.sub(r"\D", "", m.group(0)) if m else ""
 
 def es_codigo(v, codigo):
     return not vacio(v) and formatear(v).replace(" ", "").split(".")[0] == codigo
@@ -4219,7 +4221,7 @@ def mostrar_registro_revisiones():
 # «Revisión del CE», en la pestaña «completitud» de la hoja de registro); (2) archivos que el supervisor sube aquí
 # (.xlsx o .zip), que no se guardan; (3) los grupos de capacitación de Formación de Directores: qué líderes de
 # calidad (capacitadores) capacitaron a cada CE; (4) el registro de revisiones (consistencia de «Datos de métricas» en la revisión inicial).
-TITULO_ANALISIS = ("Análisis de autoevaluación etapa inicial "
+TITULO_ANALISIS = ("Análisis exhaustivo de autoevaluación etapa inicial "
                    "(proceso finalizado en semana de formación)")
 COLUMNAS_COMPLETITUD = ["fecha", "codigo_ce", "nombre_ce", "tipo_revision", "registrado_por", "archivo", "huella",
                         "seccion", "datos"]
@@ -4239,7 +4241,7 @@ COL_GRUPO = "Grupo de capacitación"                  # trío o cuarteto de líd
 
 # Análisis de la visita en campo: el mismo análisis, con las autoevaluaciones CORREGIDAS y las parejas de líderes que
 # visitaron a cada CE (página «Programación de Visitas…» o su versión cifrada «programacion_visitas.cifrado»).
-TITULO_CAMPO = ("Análisis de autoevaluación visita en campo "
+TITULO_CAMPO = ("Análisis exhaustivo de autoevaluación visita en campo "
                 "(proceso de corrección con visita a los CE)")
 ARCHIVO_VISITAS = os.path.join(CARPETA, "programacion_visitas.cifrado")   # cifrar_programacion.py
 ETAPAS = {
