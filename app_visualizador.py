@@ -2974,16 +2974,18 @@ EXPLICACION_CAMPO = """
 **corregidas** durante la visita en campo, y ver el desempeño de las **parejas de líderes de calidad** que acompañaron
 la corrección en cada CE.
 
-**¿Qué archivos se analizan?** La carga **más reciente** de cada CE marcada como «Corregida» en «Revisión del CE»: es la
-versión final después de la visita. Al cargarla, la página guarda automáticamente su **perfil de llenado** (qué campos se
-llenaron y cuántas palabras tiene cada texto), no el archivo. Las cargas «Inicial» no cuentan aquí. También se pueden
-subir archivos en esta pestaña (.xlsx o .zip) para analizarlos sin guardarlos.
+**¿Qué archivos se analizan?** La **versión corregida guardada** de cada CE: la autoevaluación que estaba cargada como
+«Corregida» en «Revisión del CE» cuando el usuario pulsó **«💾 Registrar revisión corregida»**. Si se registró varias
+veces, cuenta la del registro más reciente. Los archivos que solo se cargaron sin registrar la revisión **no cuentan**, ni
+las cargas «Inicial». De cada versión se usa su **perfil de llenado** (qué campos se llenaron y cuántas palabras tiene
+cada texto), no el archivo. También se pueden subir archivos en esta pestaña (.xlsx o .zip) para analizarlos sin
+guardarlos.
 
 **¿En qué se diferencia del análisis de la etapa inicial?**
 
 | | Etapa inicial | Visita en campo |
 |---|---|---|
-| Archivo de cada CE | Primera carga «Inicial» | Carga «Corregida» más reciente |
+| Archivo de cada CE | Primera carga «Inicial» | Versión «Corregida» guardada con «Registrar revisión corregida» (la más reciente) |
 | Líderes de cada CE | Grupo de capacitación (Formación de Directores) | Pareja de visita (Programación de Visitas) |
 | Datos de métricas consistentes | Primera revisión inicial registrada | Revisión corregida más reciente registrada |
 
@@ -3015,8 +3017,8 @@ diagramas de caja de palabras usan solo las celdas con texto.
 líderes) visitó a cada CE. Cada CE cuenta para todos los integrantes de su pareja.
 - **Índice promedio (CE con archivo):** el promedio del índice de los CE del líder que tienen autoevaluación corregida
   analizada.
-- **Índice promedio (asignados; sin archivo = 0):** el mismo promedio, pero los CE sin autoevaluación corregida cuentan
-  como 0.
+- **Índice promedio (asignados; sin archivo = 0):** el mismo promedio, pero los CE sin autoevaluación corregida guardada
+  cuentan como 0.
 
 **Datos de métricas consistentes:** el % de indicadores «Correcto» en la revisión **corregida más reciente** registrada del
 CE en «Registro de revisiones» (vacío si el CE no tiene revisión corregida registrada).
@@ -4295,6 +4297,12 @@ SUSTITUCIONES_CAMPO = [
     ("revisiones iniciales registradas", "revisiones corregidas registradas"),
     ("(revisión inicial, %)", "(revisión corregida, %)"),
     ("(revisión inicial)", "(revisión corregida)"),
+    ("cuya autoevaluación inicial aún no se ha analizado: no se cargó en «Revisión del CE» ni se subió en esta pestaña.",
+     "cuya autoevaluación corregida aún no se ha guardado: nadie registró su revisión «Corregida» en «Revisión del CE» "
+     "y tampoco se subió en esta pestaña."),
+    ("«Página web (Revisión del CE)», «Subido en esta pestaña» o «Sin archivo»; con la fecha, quién lo registró",
+     "«Página web (revisión corregida registrada)», «Subido en esta pestaña» o «Sin archivo»; con la fecha del registro, "
+     "quién lo registró"),
     ("autoevaluaciones iniciales", "autoevaluaciones corregidas"),
     ("autoevaluación inicial", "autoevaluación corregida"),
     ("(capacitadores)", "(acompañantes de la visita)"),
@@ -4384,6 +4392,46 @@ def perfiles_del_registro(df, tipo="Inicial", cual="primera"):
         f = grupo.iloc[0]
         perfiles[cod] = {"nombre": f["nombre_ce"], "perfil": perfil, "origen": "Página web (Revisión del CE)",
                          "fecha": f["fecha"], "registrado_por": f["registrado_por"], "archivo": f["archivo"]}
+    return perfiles
+
+def perfiles_guardados(df, tipo="Corregida"):
+    """{código: perfil de la versión GUARDADA de ese CE y tipo}: la que estaba cargada cuando el usuario pulsó
+    «💾 Registrar revisión …» (si se registró varias veces, la del registro más reciente). Las cargas que nadie
+    registró no cuentan. El perfil se guarda en «completitud» al cargar el archivo y el registro se hace después en
+    la misma sesión, así que se toma la última carga de ese CE hecha hasta la hora exacta del registro (registro_id
+    termina en AAAAMMDDhhmmss), de preferencia del mismo usuario que registró."""
+    try:
+        reg = leer_registro()
+    except Exception:
+        return {}
+    reg = reg[reg["tipo_revision"] == tipo] if len(reg) else reg
+    df = df[(df["tipo_revision"] == tipo) & (df["codigo_ce"] != "")]
+    if reg.empty or df.empty:
+        return {}
+    df = df.sort_values("fecha", kind="stable")
+    perfiles = {}
+    for cod, rid in reg.groupby("codigo_ce")["registro_id"].max().items():
+        r = reg[reg["registro_id"] == rid].iloc[0]
+        m = re.search(r"(\d{14})$", str(rid))
+        cargas = df[df["codigo_ce"] == cod]
+        if m:
+            hora = dt.datetime.strptime(m.group(1), "%Y%m%d%H%M%S").strftime("%Y-%m-%d %H:%M:%S")
+            cargas = cargas[cargas["fecha"] <= hora]
+        mismas = cargas[cargas["registrado_por"] == r["registrado_por"]]
+        cargas = mismas if len(mismas) else cargas
+        if cargas.empty:
+            continue
+        ultima = cargas.iloc[-1]                     # misma fecha y archivo = las 6 filas de esa carga
+        grupo = cargas[(cargas["fecha"] == ultima["fecha"]) & (cargas["huella"] == ultima["huella"])]
+        perfil = {}
+        for _, fila in grupo.iterrows():
+            try:
+                perfil[fila["seccion"]] = json.loads(fila["datos"])
+            except ValueError:
+                pass
+        perfiles[cod] = {"nombre": ultima["nombre_ce"], "perfil": perfil,
+                         "origen": f"Página web (revisión {tipo.lower()} registrada)", "fecha": r["fecha"],
+                         "registrado_por": r["registrado_por"], "archivo": ultima["archivo"]}
     return perfiles
 
 # Grupos de capacitación (líderes de calidad por CE) ----------------------------------------------
@@ -5016,7 +5064,8 @@ def mostrar_analisis_exhaustivo(etapa="inicial"):
     perfiles, aviso_registro = {}, ""
     if registro_configurado():
         try:
-            perfiles = perfiles_del_registro(leer_completitud(), conf["tipo"], conf["cual"])
+            perfiles = (perfiles_del_registro(leer_completitud(), conf["tipo"], conf["cual"]) if etapa == "inicial"
+                        else perfiles_guardados(leer_completitud(), conf["tipo"]))
         except Exception as e:
             aviso_registro = (f"No se pudieron leer los perfiles guardados por la página ({e}) Si el mensaje habla de "
                               "encabezados o de la pestaña «registro», actualice el código del Apps Script "
@@ -5026,8 +5075,10 @@ def mostrar_analisis_exhaustivo(etapa="inicial"):
     with st.expander("Fuentes de datos y archivos adicionales", expanded=not perfiles):
         st.caption(("Se analiza la PRIMERA carga de cada CE marcada como «Inicial» en «Revisión del CE» (las cargas "
                     "posteriores y las «Corregida» no la reemplazan). " if etapa == "inicial" else
-                    "Se analiza la carga MÁS RECIENTE de cada CE marcada como «Corregida» en «Revisión del CE» (la "
-                    "versión corregida con la visita; las cargas «Inicial» no cuentan). ") +
+                    "Se analiza la versión corregida GUARDADA de cada CE: la autoevaluación que estaba cargada como "
+                    "«Corregida» en «Revisión del CE» cuando el usuario pulsó «💾 Registrar revisión corregida» (si "
+                    "se registró varias veces, la del registro más reciente). Los archivos cargados sin registrar y las "
+                    "cargas «Inicial» no cuentan. ") +
                    "Cada autoevaluación que se carga en «Revisión del CE» guarda automáticamente su perfil de llenado "
                    "(no el archivo). Aquí también puede subir archivos de autoevaluación (.xlsx) o un .zip con varios, "
                    "para analizarlos sin que pasen por la revisión; no se guardan. Si un CE está en ambos, se usa el "
