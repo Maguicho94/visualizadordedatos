@@ -54,7 +54,9 @@ DATOS_INTERES = {
     "C 2.2 Refuerzo Académico ":      {"titulos": "U5:V5", "valores": "U6:V6",   # el nombre termina en espacio
                                        "descripciones": ["Resultados (sección x asignatura x mes) con ≥80 % de consumo de Refuerzo",
                                                          "Total de resultados (sección x asignatura x mes) con dato."]},
-    "C 2.3 Remediación":              {"titulos": "U3:V3", "valores": "U4:V4",
+    # Los institutos no llevan remediación: si Indicadores y Consolidado no tienen dato del CE (vacío, guion o el CE no
+    # aparece en la hoja), no es inconsistencia (ver SIN_DATO_VALIDO).
+    "C 2.3 Remediación":              {"titulos": "U3:V3", "valores": "U4:V4", "sin_dato_valido": True,
                                        "descripciones": ["Resultados (sección x asignatura x mes) con ≥ 80 % de consumo de Remediación",
                                                          "Total de resultados (sección x asignatura x mes) con dato."]},
     "C 2.4 Participación Tutoría Vir": {"titulos": "V5:AA5", "valores": "V6:AA6", "formato": "fraccion"},
@@ -89,6 +91,8 @@ DATOS_INTERES = {
 #   "escala": 100 si el archivo del CE guarda el porcentaje como 82.69 y la autoevaluación como 0.8269.
 #   "pct": True si los datos de la autoevaluación son porcentajes guardados como fracción (se muestran con %).
 #   "horarios": True -> se compara con el resultado de la comparación de horarios (hoja C4.2).
+#   "sin_dato_valido": True -> si Indicadores, Consolidado y autoevaluación no tienen dato (en blanco, guion o el CE no
+#             aparece en esa hoja), se toma como concordante. P. ej. C2.3 en los institutos, que no llevan remediación.
 #   "dato_director": True -> TODOS los datos los proporciona el Director: no se comparan (cualquier dato es válido).
 #   "director": [índices] -> datos sueltos que proporciona el Director (sin equivalente en Indicadores ni Consolidado).
 #   "entero": True si la celda de la autoevaluación tiene formato sin decimales y guarda el dato redondeado
@@ -98,7 +102,7 @@ MAPA_AUTOEVALUACION = {
     "C1.2": {"celdas": ["S4", "T4"]},
     "C2.1": {"celdas": ["U4", "V4"]},
     "C2.2": {"celdas": ["U6", "V6"]},
-    "C2.3": {"celdas": ["U4", "V4"]},
+    "C2.3": {"celdas": ["U4", "V4"], "sin_dato_valido": True},   # institutos: sin remediación (ver SIN_DATO_VALIDO)
     "C2.4": {"celdas": ["V6", "W6", "X6", "Y6", "Z6", "AA6"], "pct": True},
     # Medio+Alto final USADO EN EL CÁLCULO (K, no F: F no cuenta a los docentes con el TEACH final hecho en otro CE ni
     # aplica el tope; el % oficial G es K ÷ J) · docentes con TEACH inicial y final usados en el cálculo (J)
@@ -479,6 +483,10 @@ def codigo_ce(libro):
     m = re.search(r"\d(?:[    ]?\d){2,}", libro.get("centro", ""))
     return re.sub(r"\D", "", m.group(0)) if m else ""
 
+def sin_valor(v):
+    """Celda sin dato: vacía o con un guion / «Dato no disponible» (ver TEXTOS_SIN_DATO)."""
+    return vacio(v) or es_sin_dato(v)
+
 def es_codigo(v, codigo):
     return not vacio(v) and formatear(v).replace(" ", "").split(".")[0] == codigo
 
@@ -526,6 +534,9 @@ def verificar_con_consolidado(libro, consolidado):
             if conf.get("dato_director"):               # dato del Director: se muestra, pero no se compara
                 vc = valor_tabla(tabla, pos, fila_con, f, c) if fila_con is not None else None
                 estado, texto_con = "director", texto_valor(vc, *formato_dato(conf, celda)) or "—"
+            elif conf.get("sin_dato_valido") and sin_valor(valor_grid(grid, f, c) if pos else None) and (
+                    fila_con is None or sin_valor(valor_tabla(tabla, pos, fila_con, f, c))):
+                estado, texto_con = "ok", "Sin dato"   # p. ej. C2.3 en institutos: no llevan remediación
             elif fila_con is None:
                 estado, texto_con = "no_encontrado", ("hoja no encontrada" if not tabla else "CE no encontrado")
             else:
@@ -687,6 +698,14 @@ def comparar_autoevaluacion(libro, auto, consolidado, horarios):
             pct, entero = bool(conf.get("pct")), bool(conf.get("entero"))
             if conf.get("dato_director"):               # cualquier dato escrito es válido; solo se pide que no esté vacío
                 ea = ec = "falta_auto" if vacio(va) else "director"
+            elif (conf.get("sin_dato_valido") and ref_a[0] == "valor" and sin_valor(ref_a[1])
+                  and (ref_c[0] in ("no_encontrado", "no_cargado") or (ref_c[0] == "valor" and sin_valor(ref_c[1])))):
+                # Indicadores y Consolidado sin dato (institutos: sin remediación). La autoevaluación concuerda si también
+                # quedó sin dato (en blanco, guion o 0); si escribió otro número, debe dejarse en blanco.
+                ea = "ok" if sin_valor(va) or va == 0 else "dif"
+                ec = ea if ref_c[0] != "no_cargado" else "no_cargado"
+                if ref_c[0] == "no_encontrado":
+                    ref_c = ("valor", None)
             else:
                 ea = estado_autoevaluacion(va, ref_a, escala, pct, entero)
                 ec = estado_autoevaluacion(va, ref_c, escala, pct, entero)
@@ -1681,7 +1700,8 @@ def verificacion_resumen(verif, nombre_hoja, comparacion=None):
             auto_mal = ESTADOS_AUTO[ea][1] == "dif"
             clase_a = "v-dif" if auto_mal else ("v-ok" if ea == "ok" else "v-nd")
             if ra[0] == "valor":
-                correcto = ("dejar en blanco (sin dato)" if es_sin_dato(ra[1])
+                correcto = ("dejar en blanco (sin dato)" if es_sin_dato(ra[1]) or (conf.get("sin_dato_valido")
+                                                                                    and vacio(ra[1]))
                             else texto_auto(ra[1], conf, True))
         if e == "director":                              # C6.2: dato del Director, no se compara
             if auto_mal:
@@ -1875,6 +1895,9 @@ def correccion_autoevaluacion(cod, etq, va, conf, nombre_a, ra, ea, rc, ec):
     Ej.: «Corregir en la autoevaluación (hoja «Datos de métricas», C5.3) «…»: se escribió 15 → debe
     colocarse 0, según Indicadores y Consolidado.»"""
     escrito = "se dejó en blanco" if vacio(va) else f"se escribió {texto_auto(va, conf)}"
+    if conf.get("sin_dato_valido") and sin_valor(ra[1]):     # C2.3 sin dato en Indicadores ni Consolidado
+        return (f"Corregir en la autoevaluación (hoja «Datos de métricas», {cod}) «{etq}»: {escrito} → debe dejarse "
+                f"en blanco: Indicadores y Consolidado no tienen dato para este CE.")
     if conf.get("dato_director"):                           # C6.2: solo puede fallar por quedar en blanco
         return (f"Completar en la autoevaluación (hoja «Datos de métricas», {cod}) «{etq}»: {escrito} → "
                 f"escriba el dato que proporcione el Director (cualquier valor es válido; no se compara).")
@@ -2038,6 +2061,8 @@ def mostrar_ubicaciones(items):
                "Las filas y columnas usan la numeración del Excel original.")
 
 # «Hojas sin datos para comparar» del resumen: qué hojas son (por categoría) y qué datos aporta el Director -----------
+# ACLARACIÓN DEL USUARIO (mantener en futuras actualizaciones): los datos del Director solo deben escribirse «si aplica»;
+# los textos de la ventana y del informe PDF/PNG deben decir «solo se pide que no queden en blanco (si aplica)».
 EXPLICACION_SIN_COMPARAR = """
 **Qué cuenta esta cifra**
 Las hojas del archivo de Indicadores que **no tienen datos de interés para comparar** con la autoevaluación ni con el
@@ -2057,7 +2082,7 @@ Ejemplo: un archivo con 28 hojas, 20 comparadas y 8 sin comparar (la descripció
 **Datos que proporciona el Director**
 Algunos datos de la autoevaluación los entrega el Director del Centro Escolar y no existe otra fuente con la cual
 contrastarlos. La app **no los compara** y **cualquier dato escrito se toma como válido**; solo se pide que no queden en
-blanco. Están en la segunda tabla de abajo, con el valor que escribió el equipo directivo.
+blanco (si aplica). Están en la segunda tabla de abajo, con el valor que escribió el equipo directivo.
 
 - **C6.2 Equipos operativos:** los cuatro datos (docentes y estudiantes PME, y cuántos tienen equipo operativo). Su hoja
   sí cuenta como comparada (✅), porque se revisa que los datos estén escritos.
@@ -2104,7 +2129,7 @@ def dibujar_desglose_sin_comparar(lz, libro, estado, comparacion, util):
     lz.y += 12
     lz.texto("Datos proporcionados por el Director", 21, COLORES["primario"], True, despues=2)
     lz.texto("No se comparan con Indicadores ni Consolidado: cualquier dato escrito es válido; solo se pide que no "
-             "quede en blanco.", 15, COLORES["texto_suave"], despues=4)
+             "quede en blanco (si aplica).", 15, COLORES["texto_suave"], despues=4)
     if not filas:
         lz.texto("No se cargó la autoevaluación del Centro Escolar o no trae estos datos.", 15, COLORES["texto_suave"])
         return
@@ -2131,7 +2156,7 @@ def datos_del_director(comparacion):
                 etq, va = datos["filas"][k][:2]
                 filas.append({"Indicador": f"{cod} · {datos['titulo']}", "Dato": etq,
                               "Valor en la autoevaluación": "(en blanco)" if vacio(va) else texto_auto(va, conf),
-                              "Cómo se trata": ("⚠️ En blanco: debe escribirse" if vacio(va) else
+                              "Cómo se trata": ("⚠️ En blanco: escribirlo si aplica" if vacio(va) else
                                                 "✅ Válido: no se compara")})
     return filas
 
@@ -3146,7 +3171,8 @@ registró. Si un CE no aparece aquí es porque nadie pulsó ese botón para él.
 Basta un dato distinto para que el indicador quede **Inconsistente**; si todos coinciden queda **Correcto**. Diferencias que
 **no** cuentan como error: porcentajes que difieren hasta 0.05 puntos por el redondeo de la autoevaluación; en C5.4, horas
 que la autoevaluación redondeó al entero (8.5 guardado como 9); y celdas en blanco cuando Indicadores dice «Dato no
-disponible» o solo tiene un guion «—». La hoja C4.2 se compara con el resultado de la comparación de horarios Director vs TGE, solo si el revisor subió
+disponible» o solo tiene un guion «—»; y en C2.3 Remediación, cuando Indicadores, Consolidado y autoevaluación no
+tienen dato (los institutos no llevan remediación; también cuenta si el CE no aparece en esa hoja). La hoja C4.2 se compara con el resultado de la comparación de horarios Director vs TGE, solo si el revisor subió
 los horarios antes de registrar. Los datos sin referencia para comparar no cuentan. Los datos que proporciona el
 Director (los cuatro de C6.2 Equipos operativos, el seguimiento documentado de C5.6 y los estudiantes registrados en
 SIGES de C4.1) no se comparan: cualquier dato
