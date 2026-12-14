@@ -188,10 +188,37 @@ def es_etiqueta(v):
     return (isinstance(v, str) and 0 < len(v.strip()) <= 45
             and quitar_acentos(v.strip()) not in ETIQUETAS_IGNORAR)
 
+def fila_esperada(nombre):
+    """Fila (1 = primera) donde DATOS_INTERES espera los datos del CE en esa hoja, o None."""
+    conf = DATOS_INTERES.get(nombre) or {}
+    if "fila_valores" in conf:
+        return conf["fila_valores"]
+    if "valores" in conf:
+        return min(f for f, _ in celdas_de_rango(conf["valores"]))
+    return None
+
+def alinear_fila_ce(nombre, original, grid, formulas):
+    """Algunos archivos de Indicadores traen filas vacías antes de la fila del CE (p. ej. CE 11495, hoja C 2.5: el CE
+    está en la fila 8 y no en la 5). Las celdas de DATOS_INTERES son fijas, así que se leía la fila vacía y, en el
+    consolidado, la fila de OTRO CE. Si la fila esperada está vacía y lo siguiente con datos es una fila con código de
+    CE (número de 4 o más cifras), se quitan esas filas vacías para que el CE quede en la fila esperada."""
+    r0 = fila_esperada(nombre)
+    if not r0 or r0 > len(grid) or any(not vacio(v) for v in grid[r0 - 1]):
+        return original, grid, formulas
+    r1 = next((r for r in range(r0 + 1, len(grid) + 1) if any(not vacio(v) for v in grid[r - 1])), None)
+    if r1 is None or not any(es_numero(v) and float(v).is_integer() and v >= 1000 for v in grid[r1 - 1]):
+        return original, grid, formulas
+    n = r1 - r0
+    original = original[:r0 - 1] + original[r1 - 1:]
+    grid = grid[:r0 - 1] + grid[r1 - 1:]
+    formulas = {((r - n if r >= r1 else r), c): f for (r, c), f in formulas.items() if not r0 <= r < r1}
+    return original, grid, formulas
+
 def construir_hoja(nombre, ws_val, ws_form):
     original, grid, formulas = leer_cuadricula(ws_val, ws_form)
     if not grid:
         return None
+    original, grid, formulas = alinear_fila_ce(nombre, original, grid, formulas)
     h = detectar_encabezado(original)
     n_cols = len(grid[0])
 
