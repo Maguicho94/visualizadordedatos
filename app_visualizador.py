@@ -2959,9 +2959,11 @@ facilitadores y apoyos, p. ej. AC-01) capacitó a cada CE. Cada CE cuenta para t
 
 Los filtros de grupo de capacitación y de líder cambian todos los gráficos y tablas de esta pestaña.
 
-**Cuadros de las secciones 5 (Datos de métricas), 6 (C Matriz) y 7 (F.1 Brechas priorizadas):** bajo cada gráfico hay
+**Cuadros de las secciones 5 (Datos de métricas), 6 (C Matriz) y 7 (F.1 Brechas priorizadas y F.2 Buenas
+prácticas):** bajo cada gráfico hay
 dos cuadros: cuántos CE hay en cada categoría del gráfico (estado del dato, métrica completa o incompleta, consistencia,
-nivel, prioridad, evidencia vacía o escrita, nivel de la brecha o tramo del resultado obtenido) por
+nivel, prioridad, evidencia vacía o escrita, nivel de la brecha, tramo del resultado obtenido, nivel 3 o 4 y textos
+de la buena práctica) por
 subcategoría, y la lista de esos CE con su grupo de capacitación y sus líderes de calidad. Sus propios filtros
 (subcategoría, categoría, grupo y líder) solo cambian esos cuadros. Cada tabla se descarga en
 Excel (.xlsx) con el botón que tiene debajo.
@@ -3318,8 +3320,31 @@ con texto: la caja es la mitad central de los CE, la línea de adentro la median
 Textos muy cortos sugieren un análisis poco desarrollado.
 """),
     "f2_cantidad": ("del gráfico", """
-Por subcategoría, cuántos CE la tienen en **nivel 4** y por eso aparece en la tabla F.2 (buenas prácticas para
-documentar y transferir).
+Por subcategoría, dos barras con cuántos CE la tienen en **nivel 3** (verde claro) y en **nivel 4** (verde oscuro),
+según el nivel que calcula la hoja «C Matriz». Solo el nivel 4 pasa a la tabla F.2 (buenas prácticas para documentar
+y transferir); el nivel 3 muestra las subcategorías que están cerca de llegar a ser buena práctica.
+
+El número junto a cada barra es la cantidad de CE; el cursor lo muestra también.
+"""),
+    "cu_f2_nivel": ("de los cuadros", """
+- **Conteo:** por subcategoría, cuántos CE están en **Nivel 3** y en **Nivel 4**, y el total.
+- **Lista:** una fila por CE y subcategoría con el nivel, el **resultado obtenido** (en %), las **palabras** escritas en
+  F.2 en la práctica y en «cómo se sostiene» (solo nivel 4: vacío en nivel 3 porque no pasa a F.2; 0 = celda vacía),
+  el grupo de capacitación y los líderes de calidad.
+
+**Cómo usarlos:** filtre el nivel 3 para ver los CE cercanos a una buena práctica, o el nivel 4 para revisar si la
+documentaron.
+"""),
+    "cu_f2_textos": ("de los cuadros", """
+Una fila de F.2 (buena práctica) se clasifica según sus dos textos:
+- **Ambas escritas:** práctica que explica el resultado y «cómo se sostiene sin acompañamiento» escritas.
+- **Solo la práctica escrita** / **Solo «cómo se sostiene» escrito:** falta uno de los dos.
+- **Ambas vacías:** el CE llegó al nivel 4, pero no documentó nada.
+
+- **Conteo:** por subcategoría, cuántos CE hay en cada situación, y el total.
+- **Lista:** una fila por CE y buena práctica con la situación, las palabras de cada texto, el grupo y los líderes.
+
+**Cómo usarlos:** filtre «Ambas vacías» y un grupo o líder para saber a qué CE pedirles que documenten la práctica.
 """),
     "f2_metricas": ("de los indicadores", """
 - **Buenas prácticas listadas:** filas de F.2 sumando todos los CE con archivo.
@@ -3329,8 +3354,13 @@ documentar y transferir).
 Debajo: cuántos CE tienen al menos una subcategoría en nivel 4 y el promedio por CE.
 """),
     "f2_vacias": ("del gráfico", """
-Por subcategoría, el **% de buenas prácticas de F.2 con la celda vacía** en «Práctica que explica el resultado» (rojo) y
-en «Cómo se sostiene sin acompañamiento» (naranja). Una barra alta = el CE llegó a nivel 4, pero no documentó cómo.
+Por subcategoría, cuatro barras sobre las buenas prácticas de F.2 (cada una es un CE en nivel 4):
+- **Práctica que explica el resultado:** vacía (rojo) y escrita (azul oscuro).
+- **Cómo se sostiene sin acompañamiento:** vacía (naranja) y escrita (azul claro).
+
+La vacía y la escrita de una misma columna suman 100 %. Junto a cada barra se lee el % y, entre paréntesis, **cuántos
+CE** son; el cursor muestra también el total. Una barra roja o naranja alta = el CE llegó a nivel 4, pero no documentó
+cómo. Qué CE son se ve en los cuadros de abajo.
 """),
     "f2_palabras": ("del gráfico", """
 Diagrama de caja de las palabras escritas en la **práctica** (azul oscuro) y en **cómo se sostiene** (azul claro), solo
@@ -4034,6 +4064,33 @@ def grafico_evidencia(alt, c_ev, orden_y, alto_fila=34):
     return (barras + textos).properties(height=alto_fila * max(1, d["Subcategoría"].nunique()),
                                         autosize=alt.AutoSizeParams(type="fit-x", contains="padding"))
 
+SITUACIONES_F2 = ("Ambas escritas", "Solo la práctica escrita", "Solo «cómo se sostiene» escrito", "Ambas vacías")
+
+def situacion_textos(p_practica, p_sostiene):
+    """Situación de los dos textos de una buena práctica de F.2 según sus palabras (0 = celda vacía)."""
+    return SITUACIONES_F2[0 if p_practica > 0 and p_sostiene > 0 else 1 if p_practica > 0
+                          else 2 if p_sostiene > 0 else 3]
+
+def grafico_niveles_34(alt, n34, orden_y, alto_fila=34):
+    """Dos barras por subcategoría: CE en nivel 3 (verde claro) y en nivel 4 (verde oscuro, pasan a F.2), con el
+    número de CE y el % que representan de los CE valorados en esa subcategoría."""
+    d = n34.groupby(["Subcategoría", "Nivel"]).size()
+    subs = sorted(n34["Subcategoría"].unique(), key=orden_indicador)
+    d = d.reindex(pd.MultiIndex.from_product([subs, ["3", "4"]], names=["Subcategoría", "Nivel"]),
+                  fill_value=0).reset_index(name="CE")
+    d["Etiqueta"] = d["CE"].astype(str)
+    base = alt.Chart(d).encode(
+        y=alt.Y("Subcategoría:N", sort=orden_y, title=None), yOffset=alt.YOffset("Nivel:N", sort=["3", "4"]),
+        x=alt.X("CE:Q", title="Centros Escolares", axis=alt.Axis(tickMinStep=1, format="d"),
+                scale=alt.Scale(domainMax=max(1, int(d["CE"].max())) * 1.12)),
+        tooltip=["Subcategoría", "Nivel", "CE"])
+    barras = base.mark_bar().encode(color=alt.Color(
+        "Nivel:N", title="Nivel", legend=alt.Legend(orient="bottom"),
+        scale=alt.Scale(domain=["3", "4"], range=[COLORES_NIVEL_C["3"], COLORES_NIVEL_C["4"]])))
+    textos = base.mark_text(align="left", dx=3, fontSize=10).encode(text="Etiqueta:N")
+    return (barras + textos).properties(height=alto_fila * max(1, len(subs)),
+                                        autosize=alt.AutoSizeParams(type="fit-x", contains="padding"))
+
 def caja_palabras(alt, df, y, x, orden_y, titulo, alto_fila=22):
     """Diagrama de caja de las palabras escritas (solo celdas con texto) por subcategoría."""
     d = df[df[x] > 0]
@@ -4522,32 +4579,56 @@ def mostrar_analisis_exhaustivo():
             st.caption("No hay brechas en la tabla F.1 de los archivos analizados (o los archivos no tienen los "
                        "resultados calculados: deben guardarse desde Excel o Google Sheets).")
         st.markdown("**F.2 Buenas prácticas para documentar y transferir** (subcategorías en nivel 4)")
-        if len(f2_l):
+        n34 = c_l[c_l["Nivel"].isin(["3", "4"])] if len(c_l) else c_l
+        if len(n34) or len(f2_l):
             g1, g2 = st.columns(2)
-            n2 = f2_l.groupby("Subcategoría").size().reset_index(name="CE")
-            g1.markdown("**CE con buena práctica por subcategoría**")
-            explicacion("f2_cantidad", g1)
-            g1.altair_chart(alt.Chart(n2).mark_bar(color="#375623").encode(
-                y=alt.Y("Subcategoría:N", sort=orden_sub, title=None),
-                x=alt.X("CE:Q", title="CE con la subcategoría en nivel 4", axis=alt.Axis(tickMinStep=1, format="d")),
-                tooltip=["Subcategoría", "CE"]).properties(
-                    height=22 * max(1, n2["Subcategoría"].nunique()),
-                    autosize=alt.AutoSizeParams(type="fit-x", contains="padding")), use_container_width=True)
-            k2 = g2.columns(3)
-            k2[0].metric("Buenas prácticas listadas", len(f2_l), help="Filas de F.2 en todos los CE analizados.")
-            k2[1].metric("Con práctica escrita", f"{100 * (f2_l['Palabras de la práctica'] > 0).mean():.0f} %")
-            k2[2].metric("Con «cómo se sostiene»", f"{100 * (f2_l['Palabras de «cómo se sostiene»'] > 0).mean():.0f} %")
-            explicacion("f2_metricas", g2)
-            por_ce2 = f2_l.groupby("Código CE").size()
-            g2.caption(f"{len(por_ce2)} CE tienen al menos una subcategoría en nivel 4 (promedio "
-                       f"{por_ce2.mean():.1f} por CE).")
-            g1, g2 = st.columns(2)
-            graficos_textos(alt, f2_l, {"Palabras de la práctica": "Práctica que explica el resultado",
-                                        "Palabras de «cómo se sostiene»": "Cómo se sostiene sin acompañamiento"},
-                            orden_sub, "buenas prácticas", g1, g2, ayudas=("f2_vacias", "f2_palabras"))
+            if len(n34):
+                g1.markdown("**CE en nivel 3 y nivel 4 por subcategoría** (el nivel 4 pasa a F.2)")
+                explicacion("f2_cantidad", g1)
+                g1.altair_chart(grafico_niveles_34(alt, n34, orden_sub), use_container_width=True)
+            if len(f2_l):
+                k2 = g2.columns(3)
+                k2[0].metric("Buenas prácticas listadas", len(f2_l), help="Filas de F.2 en todos los CE analizados.")
+                k2[1].metric("Con práctica escrita", f"{100 * (f2_l['Palabras de la práctica'] > 0).mean():.0f} %")
+                k2[2].metric("Con «cómo se sostiene»", f"{100 * (f2_l['Palabras de «cómo se sostiene»'] > 0).mean():.0f} %")
+                explicacion("f2_metricas", g2)
+                por_ce2 = f2_l.groupby("Código CE").size()
+                g2.caption(f"{len(por_ce2)} CE tienen al menos una subcategoría en nivel 4 (promedio "
+                           f"{por_ce2.mean():.1f} por CE).")
+                g1, g2 = st.columns(2)
+                graficos_textos(alt, f2_l, {"Palabras de la práctica": "Práctica que explica el resultado",
+                                            "Palabras de «cómo se sostiene»": "Cómo se sostiene sin acompañamiento"},
+                                orden_sub, "buenas prácticas", g1, g2, ayudas=("f2_vacias", "f2_palabras"), escritas=True)
+            else:
+                g2.caption("No hay subcategorías en nivel 4 en la tabla F.2 de los archivos analizados (o los archivos "
+                           "no tienen los resultados calculados).")
+            if len(n34):
+                pal_f2 = f2_l[["Código CE", "Subcategoría", "Palabras de la práctica",
+                               "Palabras de «cómo se sostiene»"]] if len(f2_l) else pd.DataFrame(
+                    columns=["Código CE", "Subcategoría", "Palabras de la práctica", "Palabras de «cómo se sostiene»"])
+                f2_n = n34.merge(pal_f2, on=["Código CE", "Subcategoría"], how="left")
+                f2_n = f2_n.assign(**{"Resultado (%)": (f2_n["Resultado"] * 100).round(1),
+                                      "Palabras de la práctica": f2_n["Palabras de la práctica"].astype("Int64"),
+                                      "Palabras de «cómo se sostiene»": f2_n["Palabras de «cómo se sostiene»"].astype("Int64")})
+                with st.expander("📋 Cuadros: CE en nivel 3 y nivel 4 en cada subcategoría (con grupo y líderes de "
+                                 "calidad)", expanded=True):
+                    cuadros_ce_por_categoria(f2_n, ce, "Nivel", ["3", "4"], orden_sub, "f2_nivel_c",
+                                             extra=("Resultado (%)", "Palabras de la práctica",
+                                                    "Palabras de «cómo se sostiene»"),
+                                             etiqueta="nivel (3 o 4)", ayuda="cu_f2_nivel")
+            if len(f2_l):
+                f2_t = f2_l.assign(**{"Textos de la buena práctica": [
+                    situacion_textos(a, b) for a, b in zip(f2_l["Palabras de la práctica"],
+                                                           f2_l["Palabras de «cómo se sostiene»"])]})
+                with st.expander("📋 Cuadros: buenas prácticas con la práctica y «cómo se sostiene» vacíos o escritos "
+                                 "en cada subcategoría (con grupo y líderes de calidad)", expanded=True):
+                    cuadros_ce_por_categoria(f2_t, ce, "Textos de la buena práctica", list(SITUACIONES_F2), orden_sub,
+                                             "f2_textos_c", extra=("Palabras de la práctica",
+                                                                   "Palabras de «cómo se sostiene»"),
+                                             etiqueta="situación de los textos", ayuda="cu_f2_textos")
         else:
-            st.caption("No hay subcategorías en nivel 4 en la tabla F.2 de los archivos analizados (o los archivos no "
-                       "tienen los resultados calculados).")
+            st.caption("No hay subcategorías en nivel 3 ni 4 en los archivos analizados (o los archivos no tienen los "
+                       "resultados calculados).")
         sub = resumen_subcategorias(m_l, c_l, f_l, f2_l, por_ind_cons)
         with st.expander("Estadística por subcategoría (tabla)"):
             explicacion("an_sub")
