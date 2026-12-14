@@ -2969,6 +2969,66 @@ subcategoría, y la lista de esos CE con su grupo de capacitación y sus lídere
 Excel (.xlsx) con el botón que tiene debajo.
 """
 
+EXPLICACION_CAMPO = """
+**Objetivo:** monitorear los mismos indicadores del análisis de la etapa inicial, pero con las autoevaluaciones
+**corregidas** durante la visita en campo, y ver el desempeño de las **parejas de líderes de calidad** que acompañaron
+la corrección en cada CE.
+
+**¿Qué archivos se analizan?** La carga **más reciente** de cada CE marcada como «Corregida» en «Revisión del CE»: es la
+versión final después de la visita. Al cargarla, la página guarda automáticamente su **perfil de llenado** (qué campos se
+llenaron y cuántas palabras tiene cada texto), no el archivo. Las cargas «Inicial» no cuentan aquí. También se pueden
+subir archivos en esta pestaña (.xlsx o .zip) para analizarlos sin guardarlos.
+
+**¿En qué se diferencia del análisis de la etapa inicial?**
+
+| | Etapa inicial | Visita en campo |
+|---|---|---|
+| Archivo de cada CE | Primera carga «Inicial» | Carga «Corregida» más reciente |
+| Líderes de cada CE | Grupo de capacitación (Formación de Directores) | Pareja de visita (Programación de Visitas) |
+| Datos de métricas consistentes | Primera revisión inicial registrada | Revisión corregida más reciente registrada |
+
+Los puntajes, el índice de efectividad, los gráficos y los cuadros se calculan exactamente igual, así que los resultados
+de las dos pestañas se pueden comparar para ver cuánto mejoró el llenado con la visita.
+
+**¿Qué mide?** Si los campos que el instrumento pide completar están llenos y cuánto se escribió. **No revisa si los
+datos son correctos**; eso se ve en «Datos de métricas consistentes», que viene de la pestaña «Registro de revisiones».
+
+**Puntaje de llenado de cada hoja** (0–100 = % de campos requeridos llenos):
+- **A. Datos generales:** todos los campos menos Subdirector(a). El índice global del año anterior solo cuenta si no es la
+  primera autoevaluación del CE.
+- **B. Equipo:** nombre, cargo y categorías a cargo de cada integrante anotado. Sin integrantes, el puntaje es 0.
+- **Datos de métricas:** cada subcategoría con su estado del dato elegido y, si es «Con dato», con todos sus valores de
+  entrada escritos.
+- **C Matriz:** evidencia escrita y prioridad elegida en cada subcategoría valorada (las N/A no cuentan).
+- **F.1 Brechas priorizadas:** causa principal y posibles acciones escritas en cada brecha (subcategorías en nivel 1 y 2).
+- **F.2 Buenas prácticas:** práctica y cómo se sostiene escritas en cada subcategoría en nivel 4.
+
+F.1 y F.2 se llenan solas según los niveles, así que si el CE no tiene filas en esa tabla, no cuenta.
+
+**Índice de efectividad del CE:** el promedio de los puntajes de las hojas que le aplican. Niveles: **Completo** 90–100,
+**Casi completo** 70–89, **Incompleto** 50–69, **Muy incompleto** menos de 50.
+
+**Palabras escritas:** se cuentan las palabras de cada celda de texto; una celda vacía tiene 0 palabras. Los promedios y
+diagramas de caja de palabras usan solo las celdas con texto.
+
+**Líderes de calidad:** la Programación de Visitas indica qué **pareja de visita** (p. ej. P01, por lo general dos
+líderes) visitó a cada CE. Cada CE cuenta para todos los integrantes de su pareja.
+- **Índice promedio (CE con archivo):** el promedio del índice de los CE del líder que tienen autoevaluación corregida
+  analizada.
+- **Índice promedio (asignados; sin archivo = 0):** el mismo promedio, pero los CE sin autoevaluación corregida cuentan
+  como 0.
+
+**Datos de métricas consistentes:** el % de indicadores «Correcto» en la revisión **corregida más reciente** registrada del
+CE en «Registro de revisiones» (vacío si el CE no tiene revisión corregida registrada).
+
+Los filtros de pareja de visita y de líder cambian todos los gráficos y tablas de esta pestaña.
+
+**Cuadros de las secciones 5, 6 y 7:** bajo cada gráfico hay dos cuadros: cuántos CE hay en cada categoría del gráfico
+por subcategoría, y la lista de esos CE con su pareja de visita y sus líderes de calidad. Sus propios filtros
+(subcategoría, categoría, pareja y líder) solo cambian esos cuadros. Cada tabla se descarga en Excel (.xlsx) con el botón
+que tiene debajo.
+"""
+
 # Explicación de cada gráfico y tabla de Supervisión (botón «ℹ️ Explicación…» que se despliega al pulsarlo).
 # Si se modifica un gráfico o una tabla, actualice aquí su texto. {clave: (complemento del botón, texto)}
 EXPLICACIONES = {
@@ -3955,19 +4015,28 @@ def explicacion(clave, donde=st):
     """Botón «ℹ️ Explicación del gráfico / de la tabla…» que al pulsarlo despliega el texto de EXPLICACIONES."""
     tipo, texto = EXPLICACIONES[clave]
     with donde.popover(f"ℹ️ Explicación {tipo}"):
-        st.markdown(texto)
+        st.markdown(texto_etapa(texto))
 
 def mostrar_explicacion(texto):
     with st.expander("ℹ️ ¿Cómo se obtienen estos resultados?"):
         st.markdown(texto)
 
 def mostrar_supervision():
-    """Dos pestañas: el registro de revisiones (antes y después) y el análisis exhaustivo de la etapa inicial."""
-    registro, analisis = st.tabs(["📋 Registro de revisiones", f"🔎 {TITULO_ANALISIS}"])
-    with registro:
-        mostrar_registro_revisiones()
-    with analisis:
-        mostrar_analisis_exhaustivo()
+    """Tres pestañas: el registro de revisiones (antes y después), el análisis exhaustivo de la etapa inicial y el de
+    la visita en campo. Solo se dibuja la pestaña abierta (cada análisis lee y calcula mucho)."""
+    usar_etapa("inicial")
+    registro, analisis, campo = st.tabs(["📋 Registro de revisiones", f"🔎 {TITULO_ANALISIS}", f"🚗 {TITULO_CAMPO}"],
+                                        key="pestana_supervision", on_change="rerun")
+    if registro.open is not False:
+        with registro:
+            mostrar_registro_revisiones()
+    if analisis.open is not False:
+        with analisis:
+            mostrar_analisis_exhaustivo("inicial")
+    if campo.open is not False:
+        with campo:
+            mostrar_analisis_exhaustivo("campo")
+        usar_etapa("inicial")
 
 def mostrar_registro_revisiones():
     import altair as alt
@@ -4166,6 +4235,104 @@ COLORES_PRIORIDAD = {"Sí": "#1F4E79", "No": "#9DC3E6", "Vacía": "#F1A9A0"}
 ARCHIVO_PROGRAMACION = os.path.join(CARPETA, "grupos_formacion.cifrado")   # cifrar_programacion.py
 COL_GRUPO = "Grupo de capacitación"                  # trío o cuarteto de líderes que capacitó al CE (p. ej. AC-01)
 
+# Análisis de la visita en campo: el mismo análisis, con las autoevaluaciones CORREGIDAS y las parejas de líderes que
+# visitaron a cada CE (página «Programación de Visitas…» o su versión cifrada «programacion_visitas.cifrado»).
+TITULO_CAMPO = ("Análisis exhaustivo de autoevaluación visita en campo "
+                "(proceso de corrección con visita a los CE)")
+ARCHIVO_VISITAS = os.path.join(CARPETA, "programacion_visitas.cifrado")   # cifrar_programacion.py
+ETAPAS = {
+    "inicial": {"titulo": TITULO_ANALISIS, "tipo": "Inicial", "cual": "primera", "col_grupo": "Grupo de capacitación",
+                "archivo": ARCHIVO_PROGRAMACION, "html": "formacion", "clave": "analisis", "revision": "revisión inicial",
+                "excel": "analisis_autoevaluacion_inicial"},
+    "campo": {"titulo": TITULO_CAMPO, "tipo": "Corregida", "cual": "ultima", "col_grupo": "Pareja de visita",
+              "archivo": ARCHIVO_VISITAS, "html": "visita", "clave": "campo", "revision": "revisión corregida",
+              "excel": "analisis_autoevaluacion_visita_campo"},
+}
+ETAPA = "inicial"                                    # análisis que se está dibujando (lo fija usar_etapa)
+
+def usar_etapa(etapa):
+    """Fija el análisis que se va a dibujar: cambia el nombre de la columna de grupo (COL_GRUPO) y los textos que
+    dependen de la etapa (texto_etapa). Devuelve su configuración."""
+    global ETAPA, COL_GRUPO
+    ETAPA, COL_GRUPO = etapa, ETAPAS[etapa]["col_grupo"]
+    return ETAPAS[etapa]
+
+def col_consistencia():
+    return f"Datos de métricas consistentes ({ETAPAS[ETAPA]['revision']}, %)"
+
+# Textos del análisis inicial que cambian en el de la visita en campo (de lo más específico a lo más general). Los
+# espacios entre palabras también aceptan saltos de línea, porque los textos de EXPLICACIONES están partidos en líneas.
+SUSTITUCIONES_CAMPO = [
+    ("Cada CE pertenece a un grupo de capacitación (p. ej. AC-01) y cuenta para **todos** los integrantes de ese grupo. "
+     "Si un grupo tiene 3 integrantes y 7 CE, cada integrante aparece con esos 7 CE.",
+     "Cada CE pertenece a una pareja de visita (p. ej. P01) y cuenta para **todos** los integrantes de esa pareja. Si "
+     "una pareja tiene 2 integrantes y 4 CE, cada integrante aparece con esos 4 CE."),
+    ("facilitadores y apoyos de los grupos de capacitación", "líderes que visitaron a los CE, organizados en parejas"),
+    ("Cada líder suma los CE que capacitó su grupo (el CE cuenta para todos los integrantes del grupo)",
+     "Cada líder suma los CE que visitó su pareja (el CE cuenta para todos los integrantes de la pareja)"),
+    ("Se usa la **primera** revisión inicial registrada de cada CE (la entrega original). En ella,",
+     "Se usa la revisión **corregida más reciente** registrada de cada CE (la versión corregida con la visita). En ella,"),
+    ("Si un CE se volvió a registrar después, aquí sigue contando la primera revisión; la pestaña «Registro de "
+     "revisiones» usa la más reciente.",
+     "Si un CE se registró varias veces como «Corregida», cuenta la más reciente, igual que en la pestaña «Registro de "
+     "revisiones»."),
+    ("Esa tabla usa el registro **más reciente** de cada revisión; estos cuadros, el **primero**.",
+     "Esa tabla también usa el registro más reciente de cada revisión."),
+    ("% de indicadores «Correcto» en la primera revisión inicial registrada del CE",
+     "% de indicadores «Correcto» en la revisión corregida más reciente registrada del CE"),
+    ("Según la primera revisión inicial registrada de cada CE",
+     "Según la revisión corregida más reciente registrada de cada CE"),
+    ("en su primera revisión inicial registrada", "en su revisión corregida más reciente"),
+    ("Ningún CE del grupo o líder elegido tiene revisión inicial registrada",
+     "Ningún CE de la pareja o líder elegido tiene revisión corregida registrada"),
+    ("Una fila por grupo de capacitación (p. ej. AC-01)", "Una fila por pareja de visita (p. ej. P01)"),
+    ("Grupo(s) de capacitación", "Pareja(s) de visita"),
+    ("Grupos de capacitación", "Parejas de visita"),
+    ("Grupo de capacitación", "Pareja de visita"),
+    ("grupos de capacitación", "parejas de visita"),
+    ("grupo de capacitación", "pareja de visita"),
+    ("revisión inicial registrada", "revisión corregida registrada"),
+    ("revisiones iniciales registradas", "revisiones corregidas registradas"),
+    ("(revisión inicial, %)", "(revisión corregida, %)"),
+    ("(revisión inicial)", "(revisión corregida)"),
+    ("autoevaluaciones iniciales", "autoevaluaciones corregidas"),
+    ("autoevaluación inicial", "autoevaluación corregida"),
+    ("(capacitadores)", "(acompañantes de la visita)"),
+    ("y su grupo de líderes", "y su pareja de visita"),
+    ("(con grupo y", "(con pareja de visita y"),
+    ("Todos los grupos", "Todas las parejas"),
+    ("Resumen por grupo", "Resumen por pareja"),
+    ("integrantes del grupo", "integrantes de la pareja"),
+    ("CE que capacitó el grupo", "CE que visitó la pareja"),
+    ("Para comparar los grupos entre sí", "Para comparar las parejas entre sí"),
+    ("Un grupo con pocos CE", "Una pareja con pocos CE"),
+    ("y un grupo = CE de ese grupo", "y una pareja = CE de esa pareja"),
+    ("(subcategoría, estado, grupo y líder)", "(subcategoría, estado, pareja y líder)"),
+    ("Para pedir correcciones a un grupo", "Para pedir correcciones a una pareja"),
+    ("y el grupo o líder", "y la pareja o líder"),
+    ("y un grupo o líder", "y una pareja o líder"),
+    ("CE de ese grupo", "CE de esa pareja"),
+    ("Con filtro de grupo o líder", "Con filtro de pareja o líder"),
+    ("filtros de grupo y líder", "filtros de pareja y líder"),
+    ("en ningún grupo", "en ninguna pareja"),
+    ("el grupo y los líderes", "la pareja y los líderes"),
+    ("Un grupo o líder", "Una pareja o líder"),
+    ("«(5 de 7)»", "«(3 de 4)»"),
+    ("«(1 de 7)»", "«(1 de 4)»"),
+]
+_PATRONES_CAMPO = [(re.compile(r"\s+".join(re.escape(w) for w in a.split())), b) for a, b in SUSTITUCIONES_CAMPO]
+
+def texto_etapa(texto):
+    """El texto tal cual en el análisis inicial; en el de la visita en campo, con las SUSTITUCIONES_CAMPO."""
+    if ETAPA != "campo":
+        return texto
+    for patron, nuevo in _PATRONES_CAMPO:
+        texto = patron.sub(lambda m: nuevo, texto)
+    return texto
+
+def expander_etapa(titulo, **opciones):
+    return st.expander(texto_etapa(titulo), **opciones)
+
 def guardar_perfil(auto, nombre_archivo, tipo):
     """Guarda el perfil de llenado de la autoevaluación cargada (6 filas: A, B, M, C, F, F2) en «completitud»."""
     ahora = dt.datetime.now(ZONA_HORARIA)
@@ -4196,16 +4363,17 @@ def leer_completitud():
     return pd.DataFrame([f + [""] * (len(COLUMNAS_COMPLETITUD) - len(f)) for f in filas],
                         columns=COLUMNAS_COMPLETITUD)
 
-def perfiles_del_registro(df, tipo="Inicial"):
-    """{código: datos de la PRIMERA carga de ese CE y tipo} a partir de la pestaña «completitud». Se usa la primera
-    (no la más reciente) para que el análisis de la etapa inicial sea siempre la entrega original, aunque después
-    alguien vuelva a cargar como «Inicial» un archivo ya corregido."""
+def perfiles_del_registro(df, tipo="Inicial", cual="primera"):
+    """{código: datos de la PRIMERA (cual="primera") o la ÚLTIMA (cual="ultima") carga de ese CE y tipo} a partir de
+    la pestaña «completitud». El análisis inicial usa la primera, para que sea siempre la entrega original aunque
+    después alguien vuelva a cargar como «Inicial» un archivo ya corregido; el de la visita en campo usa la última
+    «Corregida» (la versión final después de la visita)."""
     df = df[(df["tipo_revision"] == tipo) & (df["codigo_ce"] != "")]
     if df.empty:
         return {}
     perfiles = {}
     for cod, grupo in df.sort_values("fecha", kind="stable").groupby("codigo_ce"):
-        primera = grupo.iloc[0]                  # misma fecha y mismo archivo = las 6 filas de esa carga
+        primera = grupo.iloc[0 if cual == "primera" else -1]   # misma fecha y archivo = las 6 filas de esa carga
         grupo = grupo[(grupo["fecha"] == primera["fecha"]) & (grupo["huella"] == primera["huella"])]
         perfil = {}
         for _, fila in grupo.iterrows():
@@ -4234,23 +4402,40 @@ def grupos_de_html(texto):
              "lideres": integrantes.get(c.get("g", ""), []), "departamento": c.get("dep", ""),
              "distrito": c.get("dist", "")} for c in datos.get("ces", [])]
 
-@st.cache_data(show_spinner=False, ttl=3600, max_entries=3)
+def visitas_de_html(texto):
+    """Lista de CE de la página «Programación de Visitas» (JSON dentro de <script id="data">): cada visita trae el
+    código y nombre del CE, la pareja (p. ej. P01) y sus integrantes («who», separados por «/»). Solo se toma lo que
+    usa el análisis; NO teléfonos, direcciones ni directores."""
+    m = re.search(r'<script id="data" type="application/json">(.*?)</script>', texto, re.S)
+    if not m:
+        raise ValueError("no se encontraron los datos de las visitas en el archivo HTML.")
+    datos = json.loads(m.group(1))
+    return [{"codigo": str(v.get("c", "")).strip(), "centro": v.get("n", ""), "grupo": v.get("p", ""),
+             "lideres": [x.strip() for x in str(v.get("who", "")).split("/") if x.strip()],
+             "departamento": v.get("dep", ""), "distrito": v.get("dis", "")} for v in datos.get("v", [])]
+
+@st.cache_data(show_spinner=False, ttl=3600, max_entries=4)
 def leer_programacion(contenido):
-    """Acepta la página HTML de Formación de Directores, o el archivo cifrado con cifrar_programacion.py (JSON)."""
+    """Acepta la página HTML de Formación de Directores o de Programación de Visitas, o su archivo cifrado con
+    cifrar_programacion.py (JSON)."""
     datos = descifrar(contenido) if es_cifrado(contenido) else contenido
     texto = datos.decode("utf-8", errors="replace")
     if texto.lstrip().startswith("["):
         return json.loads(texto)
+    if re.search(r'<script id="data" type="application/json">', texto):
+        return visitas_de_html(texto)
     return grupos_de_html(texto)
 
-def obtener_programacion():
-    """(lista de CE con sus líderes, origen) desde el archivo subido aquí, el cifrado junto a la app o el HTML local."""
-    subido = st.session_state.get("_programacion_subida")
+def obtener_programacion(etapa="inicial"):
+    """(lista de CE con sus líderes, origen) desde el archivo subido en la pestaña, el cifrado junto a la app o el HTML
+    local: grupos de capacitación (etapa inicial) o parejas de visita (visita en campo)."""
+    conf = ETAPAS[etapa]
+    subido = st.session_state.get(f"_programacion_subida_{etapa}")
     if subido:
         return leer_programacion(subido[0]), subido[1]
-    candidatos = [ARCHIVO_PROGRAMACION] + sorted(
+    candidatos = [conf["archivo"]] + sorted(
         os.path.join(CARPETA, n) for n in os.listdir(CARPETA)
-        if n.lower().endswith(".html") and "formacion" in quitar_acentos(n))
+        if n.lower().endswith(".html") and conf["html"] in quitar_acentos(n))
     error = None
     for ruta in candidatos:
         if os.path.exists(ruta):
@@ -4389,11 +4574,11 @@ def tablas_analisis(perfiles, programacion, consistencia):
         else:
             fila["Índice de efectividad"] = None
         fila["Nivel de llenado"] = nivel_llenado(fila["Índice de efectividad"])
-        fila["Datos de métricas consistentes (revisión inicial, %)"] = consistencia.get(cod)
+        fila[col_consistencia()] = consistencia.get(cod)
         filas.append(fila)
     columnas = (["Código CE", "Centro escolar", COL_GRUPO, "Líderes de calidad", "Departamento",
                  "Distrito", "Origen del archivo", "Fecha", "Registrado por", "Archivo"] + list(COMPONENTES.values())
-                + ["Índice de efectividad", "Nivel de llenado", "Datos de métricas consistentes (revisión inicial, %)",
+                + ["Índice de efectividad", "Nivel de llenado", col_consistencia(),
                    "Integrantes del equipo", "Evidencias escritas (C)", "Palabras promedio por evidencia escrita",
                    "Brechas en F.1", "Causas escritas (F.1)", "Acciones escritas (F.1)", "Buenas prácticas en F.2",
                    "Prácticas escritas (F.2)", "«Cómo se sostiene» escrito (F.2)"])
@@ -4404,17 +4589,18 @@ def tablas_analisis(perfiles, programacion, consistencia):
     largas = [pd.DataFrame(x) for x in (a_l, b_l, m_l, c_l, f_l, f2_l)]
     return (ce, *largas)
 
-def consistencia_inicial():
+def consistencia_inicial(tipo="Inicial", cual="primera"):
     """({código: % de indicadores correctos}, {indicador: % de CE correctos}, detalle por CE e indicador) de la
-    PRIMERA revisión inicial registrada de cada CE (igual que los perfiles de llenado: la entrega original)."""
+    PRIMERA revisión inicial registrada de cada CE (igual que los perfiles de llenado: la entrega original). Con
+    tipo="Corregida" y cual="ultima" (visita en campo): la revisión corregida más reciente de cada CE."""
     try:
         reg = leer_registro()
     except Exception:
         return {}, pd.DataFrame(), pd.DataFrame()
-    ini = reg[reg["tipo_revision"] == "Inicial"] if len(reg) else reg
+    ini = reg[reg["tipo_revision"] == tipo] if len(reg) else reg
     if ini.empty:
         return {}, pd.DataFrame(), pd.DataFrame()
-    primeros = ini.groupby("codigo_ce")["registro_id"].min()      # registro_id termina en fecha y hora
+    primeros = ini.groupby("codigo_ce")["registro_id"].agg("min" if cual == "primera" else "max")   # termina en fecha y hora
     ini = ini[ini["registro_id"].isin(primeros.values)]
     por_ce = (ini.assign(ok=ini["estado"] == "Correcto").groupby("codigo_ce")["ok"].mean() * 100).round(1)
     por_ind = (ini.assign(ok=ini["estado"] == "Correcto").groupby("indicador")
@@ -4498,7 +4684,7 @@ def resumen_subcategorias(m_l, c_l, f_l, f2_l, por_ind_consistencia):
     if len(por_ind_consistencia) and len(t):
         t = t.merge(por_ind_consistencia[["Subcategoría", "% de CE con datos consistentes"]], on="Subcategoría",
                     how="left").rename(columns={"% de CE con datos consistentes":
-                                                "Métricas: % de CE consistentes (revisión inicial)"})
+                                                f"Métricas: % de CE consistentes ({ETAPAS[ETAPA]['revision']})"})
     return t
 
 def excel_analisis(hojas):
@@ -4804,21 +4990,33 @@ def grafico_cuadrantes(alt, gi):
     return alt.layer(*capas).properties(height=2 * ALTO_CUADRANTE,
                                         autosize=alt.AutoSizeParams(type="fit-x", contains="padding"))
 
-def mostrar_analisis_exhaustivo():
+def mostrar_analisis_exhaustivo(etapa="inicial"):
+    """Análisis exhaustivo de la etapa inicial (primera carga «Inicial» de cada CE; grupos de capacitación) o de la
+    visita en campo (última carga «Corregida»; parejas de visita). Ambos muestran los mismos indicadores."""
     import altair as alt
     alt.data_transformers.disable_max_rows()
-    st.markdown(f"<div class='paso'><b>{TITULO_ANALISIS}</b>Revisión del nivel de llenado de los archivos de "
-                "autoevaluación (hojas A-B Datos, Datos de métricas, C Matriz y F Análisis) de los Centros Escolares "
-                "de la muestra, el índice de efectividad de cada CE y el desempeño de los grupos de líderes de calidad "
-                "(tríos o cuartetos) que capacitaron a cada CE. El proceso se realizó el miércoles 16 y el jueves 17 de diciembre (semana de "
-                "formación).</div>", unsafe_allow_html=True)
-    mostrar_explicacion(EXPLICACION_ANALISIS)
+    conf = usar_etapa(etapa)
+    T = texto_etapa
+    if etapa == "inicial":
+        st.markdown(f"<div class='paso'><b>{TITULO_ANALISIS}</b>Revisión del nivel de llenado de los archivos de "
+                    "autoevaluación (hojas A-B Datos, Datos de métricas, C Matriz y F Análisis) de los Centros Escolares "
+                    "de la muestra, el índice de efectividad de cada CE y el desempeño de los grupos de líderes de calidad "
+                    "(tríos o cuartetos) que capacitaron a cada CE. El proceso se realizó el miércoles 16 y el jueves 17 de diciembre (semana de "
+                    "formación).</div>", unsafe_allow_html=True)
+        mostrar_explicacion(EXPLICACION_ANALISIS)
+    else:
+        st.markdown(f"<div class='paso'><b>{TITULO_CAMPO}</b>Revisión del nivel de llenado de las autoevaluaciones "
+                    "<b style='display:inline'>corregidas</b> (hojas A-B Datos, Datos de métricas, C Matriz y F Análisis) "
+                    "de los Centros Escolares visitados, el índice de efectividad de cada CE y el desempeño de las parejas "
+                    "de líderes de calidad que visitaron a cada CE para acompañar la corrección. Las visitas se realizaron "
+                    "del 14 al 17 de diciembre.</div>", unsafe_allow_html=True)
+        mostrar_explicacion(EXPLICACION_CAMPO)
 
     # Fuentes ------------------------------------------------------------------------------------------
     perfiles, aviso_registro = {}, ""
     if registro_configurado():
         try:
-            perfiles = perfiles_del_registro(leer_completitud())
+            perfiles = perfiles_del_registro(leer_completitud(), conf["tipo"], conf["cual"])
         except Exception as e:
             aviso_registro = (f"No se pudieron leer los perfiles guardados por la página ({e}) Si el mensaje habla de "
                               "encabezados o de la pestaña «registro», actualice el código del Apps Script "
@@ -4826,19 +5024,23 @@ def mostrar_analisis_exhaustivo():
     else:
         aviso_registro = "El registro aún no está configurado en los Secrets: solo se analizan los archivos subidos aquí."
     with st.expander("Fuentes de datos y archivos adicionales", expanded=not perfiles):
-        st.caption("Se analiza la PRIMERA carga de cada CE marcada como «Inicial» en «Revisión del CE» (las cargas "
-                   "posteriores y las «Corregida» no la reemplazan). "
+        st.caption(("Se analiza la PRIMERA carga de cada CE marcada como «Inicial» en «Revisión del CE» (las cargas "
+                    "posteriores y las «Corregida» no la reemplazan). " if etapa == "inicial" else
+                    "Se analiza la carga MÁS RECIENTE de cada CE marcada como «Corregida» en «Revisión del CE» (la "
+                    "versión corregida con la visita; las cargas «Inicial» no cuentan). ") +
                    "Cada autoevaluación que se carga en «Revisión del CE» guarda automáticamente su perfil de llenado "
                    "(no el archivo). Aquí también puede subir archivos de autoevaluación (.xlsx) o un .zip con varios, "
                    "para analizarlos sin que pasen por la revisión; no se guardan. Si un CE está en ambos, se usa el "
                    "archivo subido aquí.")
         subidos = st.file_uploader("Archivos de autoevaluación (.xlsx o .zip)", type=["xlsx", "xlsm", "zip"],
-                                   accept_multiple_files=True, key="analisis_archivos")
+                                   accept_multiple_files=True, key=f"{conf['clave']}_archivos")
         prog_subida = st.file_uploader("Grupos de capacitación (página .html de Formación de Directores), solo si "
-                                       "quiere usar una versión más reciente", type=["html", "htm"],
-                                       key="analisis_programacion")
+                                       "quiere usar una versión más reciente" if etapa == "inicial" else
+                                       "Parejas de visita (página .html de Programación de Visitas), solo si quiere "
+                                       "usar una versión más reciente", type=["html", "htm"],
+                                       key=f"{conf['clave']}_programacion")
         if prog_subida:
-            st.session_state["_programacion_subida"] = (prog_subida.getvalue(), prog_subida.name)
+            st.session_state[f"_programacion_subida_{etapa}"] = (prog_subida.getvalue(), prog_subida.name)
     if aviso_registro:
         st.caption(aviso_registro)
     if subidos:
@@ -4848,27 +5050,27 @@ def mostrar_analisis_exhaustivo():
             with st.expander(f"Archivos que no se pudieron leer ({len(errores)})"):
                 st.write("\n".join(f"- {e}" for e in errores))
     try:
-        programacion, origen_prog = obtener_programacion()
+        programacion, origen_prog = obtener_programacion(etapa)
     except Exception as e:
         programacion, origen_prog = [], ""
-        st.warning(f"No se pudieron leer los grupos de capacitación: {e}")
+        st.warning(T(f"No se pudieron leer los grupos de capacitación: {e}"))
     if not programacion:
-        st.caption("No se encontraron los grupos de capacitación (líderes por CE): se analizan solo los CE con archivo. "
-                   "Súbala en «Fuentes de datos y archivos adicionales».")
+        st.caption(T("No se encontraron los grupos de capacitación (líderes por CE): se analizan solo los CE con "
+                     "archivo. Suba la página en «Fuentes de datos y archivos adicionales»."))
     if not perfiles and not programacion:
         st.info("Aún no hay autoevaluaciones para analizar.")
         return
-    consistencia, por_ind_cons, det_cons = consistencia_inicial()
+    consistencia, por_ind_cons, det_cons = consistencia_inicial(conf["tipo"], conf["cual"])
     ce, a_l, b_l, m_l, c_l, f_l, f2_l = tablas_analisis(perfiles, programacion, consistencia)
 
     # Filtros --------------------------------------------------------------------------------------------
     f1, f2 = st.columns(2)
     grupos_todos = sorted(p for p in ce[COL_GRUPO].dropna().unique() if p)
     nombres_grupo = ce.dropna(subset=[COL_GRUPO]).groupby(COL_GRUPO)["Líderes de calidad"].first().to_dict()
-    grupo = f1.multiselect(COL_GRUPO, grupos_todos, placeholder="Todos los grupos", key="analisis_grupos",
+    grupo = f1.multiselect(COL_GRUPO, grupos_todos, placeholder=T("Todos los grupos"), key=f"{conf['clave']}_grupos",
                            format_func=lambda p: f"{p} — {nombres_grupo.get(p, '')}")
     lideres_todos = sorted({l.strip() for v in ce["Líderes de calidad"].dropna() for l in str(v).split("/") if l.strip()})
-    lider = f2.multiselect("Líder de calidad", lideres_todos, placeholder="Todos los líderes", key="analisis_lideres")
+    lider = f2.multiselect("Líder de calidad", lideres_todos, placeholder="Todos los líderes", key=f"{conf['clave']}_lideres")
     if grupo:
         ce = ce[ce[COL_GRUPO].isin(grupo)]
     if lider:
@@ -4887,7 +5089,7 @@ def mostrar_analisis_exhaustivo():
     # 1) Panorama general ----------------------------------------------------------------------------
     st.markdown("<div class='interes-titulo'>1. Panorama general</div>", unsafe_allow_html=True)
     k = st.columns(5)
-    k[0].metric("CE en la muestra", len(ce), help=f"Grupos de capacitación: {origen_prog or 'no disponible'}.")
+    k[0].metric("CE en la muestra", len(ce), help=T(f"Grupos de capacitación: {origen_prog or 'no disponible'}."))
     k[1].metric("CE con archivo analizado", len(con),
                 f"{100 * len(con) / len(ce):.0f} %" if len(ce) else None, delta_color="off")
     k[2].metric("Índice de efectividad promedio", f"{con['Índice de efectividad'].mean():.1f}" if len(con) else "—")
@@ -4938,7 +5140,7 @@ def mostrar_analisis_exhaustivo():
         st.caption("Cada burbuja es un CE con archivo analizado, ubicada en el cuadrante de su nivel; dentro de cada cuadrante "
                    "van de mayor a menor índice (de izquierda a derecha y de arriba abajo) y el tamaño de la burbuja crece con "
                    f"el índice (en los cuadrantes con pocos CE las burbujas son más grandes y muestran el índice). Índice promedio: {gi['Índice de efectividad'].mean():.1f}. Pase el cursor sobre una burbuja "
-                   "para ver el nombre del CE y su grupo de líderes."
+                   + T("para ver el nombre del CE y su grupo de líderes.")
                    + (f" {sin_arch} CE sin archivo no aparecen en el gráfico." if sin_arch else ""))
     barra = st.column_config.ProgressColumn
     explicacion("an_tabla_indice")
@@ -4947,16 +5149,16 @@ def mostrar_analisis_exhaustivo():
         **{v: barra(v, min_value=0, max_value=100, format="%.0f") for v in COMPONENTES.values()}})
 
     # 3) Líderes de calidad ----------------------------------------------------------------------------
-    st.markdown("<div class='interes-titulo'>3. Desempeño de los líderes de calidad (capacitadores)</div>",
+    st.markdown(T("<div class='interes-titulo'>3. Desempeño de los líderes de calidad (capacitadores)</div>"),
                 unsafe_allow_html=True)
     lideres, detalle_lider = resumen_lideres(ce)
     if lideres.empty:
-        st.caption("Sin los grupos de capacitación no se puede vincular a los líderes con los CE.")
+        st.caption(T("Sin los grupos de capacitación no se puede vincular a los líderes con los CE."))
     else:
         explicacion("an_lideres_graf")
-        st.caption("Cada líder suma los CE que capacitó su grupo (el CE cuenta para todos los integrantes del grupo). Barra = "
-                   "índice promedio de sus CE con archivo; punto = cada CE; entre paréntesis, cuántos de sus CE asignados "
-                   "tienen archivo.")
+        st.caption(T("Cada líder suma los CE que capacitó su grupo (el CE cuenta para todos los integrantes del grupo). "
+                     "Barra = índice promedio de sus CE con archivo; punto = cada CE; entre paréntesis, cuántos de sus CE "
+                     "asignados tienen archivo."))
         rotulo = {r["Líder de calidad"]: f"{r['Líder de calidad']} ({int(r['CE con archivo'])} de "
                                          f"{int(r['CE asignados'])})" for _, r in lideres.iterrows()}
         lid = lideres.assign(Líder=lideres["Líder de calidad"].map(rotulo))
@@ -4983,9 +5185,9 @@ def mostrar_analisis_exhaustivo():
                            "CE asignados": ("Código CE", "count"), "CE con archivo": ("Índice de efectividad", "count"),
                            "Índice promedio (CE con archivo)": ("Índice de efectividad", "mean")})
                    .round(1).reset_index().sort_values("Índice promedio (CE con archivo)", ascending=False))
-        with st.expander("Resumen por grupo de capacitación"):
+        with expander_etapa("Resumen por grupo de capacitación"):
             explicacion("an_grupos")
-            tabla_xlsx(grupos, "Resumen por grupo", "grupos")
+            tabla_xlsx(grupos, T("Resumen por grupo"), "grupos")
     if len(con):
         # 4) A-B Datos ---------------------------------------------------------------------------------
         st.markdown("<div class='interes-titulo'>4. A-B Datos</div>", unsafe_allow_html=True)
@@ -5031,11 +5233,11 @@ def mostrar_analisis_exhaustivo():
             explicacion("an_completas", g2)
             g2.altair_chart(barra_porcentaje(alt, pm, "% de CE con la métrica completa", "Subcategoría", "% de CE",
                                              orden=orden_sub, alto_fila=22), use_container_width=True)
-            with st.expander("📋 Cuadros: CE por estado del dato en cada subcategoría (con grupo y líderes de "
+            with expander_etapa("📋 Cuadros: CE por estado del dato en cada subcategoría (con grupo y líderes de "
                              "calidad)", expanded=True):
                 cuadros_ce_por_categoria(m_l, ce, "Estado del dato", list(COLORES_ESTADO_M), orden_sub, "m_estado", ayuda="cu_estado",
                                          extra=("Valores de entrada", "Valores llenos"), etiqueta="estado del dato")
-            with st.expander("📋 Cuadros: CE con la métrica completa o incompleta en cada subcategoría (con grupo y "
+            with expander_etapa("📋 Cuadros: CE con la métrica completa o incompleta en cada subcategoría (con grupo y "
                              "líderes de calidad)", expanded=True):
                 st.caption("Completa = estado del dato elegido y, si es «Con dato», todos los valores de entrada "
                            "escritos.")
@@ -5045,25 +5247,25 @@ def mostrar_analisis_exhaustivo():
                                          etiqueta="situación (métrica completa o incompleta)")
         if len(por_ind_cons):
             pc = por_ind_cons[por_ind_cons["Subcategoría"].isin(orden_sub)] if orden_sub else por_ind_cons
-            st.markdown("**Consistencia con el archivo de Indicadores** (revisión inicial registrada en la página)")
+            st.markdown(T("**Consistencia con el archivo de Indicadores** (revisión inicial registrada en la página)"))
             explicacion("an_consistencia")
             st.altair_chart(barra_porcentaje(alt, pc, "% de CE con datos consistentes", "Subcategoría", "% de CE revisados",
                                              orden=sorted(pc["Subcategoría"], key=orden_indicador), alto_fila=22,
                                              color="#548235", tooltip=["Subcategoría", "CE revisados",
                                                                        alt.Tooltip("% de CE con datos consistentes:Q", format=".1f")]),
                             use_container_width=True)
-            with st.expander("📋 Cuadros: CE con datos consistentes o inconsistentes en cada subcategoría (con grupo "
+            with expander_etapa("📋 Cuadros: CE con datos consistentes o inconsistentes en cada subcategoría (con grupo "
                              "y líderes de calidad)", expanded=True):
-                st.caption("Según la primera revisión inicial registrada de cada CE en «Registro de revisiones».")
+                st.caption(T("Según la primera revisión inicial registrada de cada CE en «Registro de revisiones»."))
                 dc = det_cons[det_cons["Subcategoría"].isin(pc["Subcategoría"])]
                 cuadros_ce_por_categoria(dc, ce, "Consistencia", ["Correcto", "Inconsistente"],
                                          sorted(pc["Subcategoría"], key=orden_indicador), "m_consistencia", ayuda="cu_consistencia",
                                          etiqueta="resultado de consistencia (correcto o inconsistente)")
         else:
-            st.caption("Ningún CE del grupo o líder elegido tiene revisión inicial registrada, así que no hay datos de "
-                       "consistencia." if grupo or lider else
-                       "La consistencia de los datos de métricas aparece cuando hay revisiones iniciales registradas "
-                       "(pestaña «Registro de revisiones»).")
+            st.caption(T("Ningún CE del grupo o líder elegido tiene revisión inicial registrada, así que no hay datos "
+                         "de consistencia." if grupo or lider else
+                         "La consistencia de los datos de métricas aparece cuando hay revisiones iniciales registradas "
+                         "(pestaña «Registro de revisiones»)."))
 
         # 6) C Matriz ------------------------------------------------------------------------------------
         st.markdown("<div class='interes-titulo'>6. C Matriz de valoración por subcategoría</div>", unsafe_allow_html=True)
@@ -5077,10 +5279,10 @@ def mostrar_analisis_exhaustivo():
             explicacion("an_prioridad", g2)
             g2.altair_chart(barras_apiladas(alt, c_l[c_l["Nivel"] != "N/A"], "Subcategoría", "Prioridad en el plan",
                                             COLORES_PRIORIDAD, orden_sub, "% de CE (sin N/A)"), use_container_width=True)
-            with st.expander("📋 Cuadros: CE por nivel en cada subcategoría (con grupo y líderes de calidad)",
+            with expander_etapa("📋 Cuadros: CE por nivel en cada subcategoría (con grupo y líderes de calidad)",
                              expanded=True):
                 cuadros_ce_por_categoria(c_l, ce, "Nivel", list(COLORES_NIVEL_C), orden_sub, "c_nivel", ayuda="cu_nivel")
-            with st.expander("📋 Cuadros: CE por prioridad en el plan en cada subcategoría (con grupo y líderes de "
+            with expander_etapa("📋 Cuadros: CE por prioridad en el plan en cada subcategoría (con grupo y líderes de "
                              "calidad)", expanded=True):
                 st.caption("Como en el gráfico, no se incluyen las subcategorías en N/A.")
                 cuadros_ce_por_categoria(c_l[c_l["Nivel"] != "N/A"], ce, "Prioridad en el plan",
@@ -5097,7 +5299,7 @@ def mostrar_analisis_exhaustivo():
                 g2.caption("Ningún CE escribió evidencias.")
             else:
                 g2.altair_chart(caja, use_container_width=True)
-            with st.expander("📋 Cuadros: CE con la evidencia vacía o escrita en cada subcategoría (con grupo y "
+            with expander_etapa("📋 Cuadros: CE con la evidencia vacía o escrita en cada subcategoría (con grupo y "
                              "líderes de calidad)", expanded=True):
                 cuadros_ce_por_categoria(c_ev, ce, "Evidencia", list(COLORES_EVIDENCIA), orden_sub, "c_evidencia",
                                          extra=("Nivel", "Palabras de la evidencia"),
@@ -5136,13 +5338,13 @@ def mostrar_analisis_exhaustivo():
                             ayudas=("f1_vacias", "f1_palabras"), escritas=True)
             f1_t = f_l.assign(**{"Resultado (%)": (f_l["Resultado"] * 100).round(1),
                                  "Tramo del resultado": f_l["Resultado"].map(tramo_resultado)})
-            with st.expander("📋 Cuadros: CE con brecha por nivel en cada subcategoría (con grupo y líderes de "
+            with expander_etapa("📋 Cuadros: CE con brecha por nivel en cada subcategoría (con grupo y líderes de "
                              "calidad)", expanded=True):
                 cuadros_ce_por_categoria(f1_t, ce, "Nivel", ["1", "2"], orden_sub, "f1_nivel_c",
                                          extra=("Resultado (%)", "Prioridad", "Palabras de la causa",
                                                 "Palabras de las acciones"),
                                          etiqueta="nivel de brecha", ayuda="cu_f1_nivel")
-            with st.expander("📋 Cuadros: CE con brecha según el resultado obtenido en cada subcategoría (con grupo y "
+            with expander_etapa("📋 Cuadros: CE con brecha según el resultado obtenido en cada subcategoría (con grupo y "
                              "líderes de calidad)", expanded=True):
                 cuadros_ce_por_categoria(f1_t, ce, "Tramo del resultado", list(TRAMOS_RESULTADO), orden_sub,
                                          "f1_resultado_c", extra=("Resultado (%)", "Nivel", "Prioridad"),
@@ -5182,7 +5384,7 @@ def mostrar_analisis_exhaustivo():
                 f2_n = f2_n.assign(**{"Resultado (%)": (f2_n["Resultado"] * 100).round(1),
                                       "Palabras de la práctica": f2_n["Palabras de la práctica"].astype("Int64"),
                                       "Palabras de «cómo se sostiene»": f2_n["Palabras de «cómo se sostiene»"].astype("Int64")})
-                with st.expander("📋 Cuadros: CE en nivel 3 y nivel 4 en cada subcategoría (con grupo y líderes de "
+                with expander_etapa("📋 Cuadros: CE en nivel 3 y nivel 4 en cada subcategoría (con grupo y líderes de "
                                  "calidad)", expanded=True):
                     cuadros_ce_por_categoria(f2_n, ce, "Nivel", ["3", "4"], orden_sub, "f2_nivel_c",
                                              extra=("Resultado (%)", "Palabras de la práctica",
@@ -5192,7 +5394,7 @@ def mostrar_analisis_exhaustivo():
                 f2_t = f2_l.assign(**{"Textos de la buena práctica": [
                     situacion_textos(a, b) for a, b in zip(f2_l["Palabras de la práctica"],
                                                            f2_l["Palabras de «cómo se sostiene»"])]})
-                with st.expander("📋 Cuadros: buenas prácticas con la práctica y «cómo se sostiene» vacíos o escritos "
+                with expander_etapa("📋 Cuadros: buenas prácticas con la práctica y «cómo se sostiene» vacíos o escritos "
                                  "en cada subcategoría (con grupo y líderes de calidad)", expanded=True):
                     cuadros_ce_por_categoria(f2_t, ce, "Textos de la buena práctica", list(SITUACIONES_F2), orden_sub,
                                              "f2_textos_c", extra=("Palabras de la práctica",
@@ -5211,9 +5413,9 @@ def mostrar_analisis_exhaustivo():
              "A Datos generales": a_l, "B Equipo": b_l, "Datos de métricas": m_l, "C Matriz": c_l,
              "F.1 Brechas priorizadas": f_l, "F.2 Buenas prácticas": f2_l}
     st.download_button("Exportar análisis a Excel", excel_analisis(hojas),
-                       f"analisis_autoevaluacion_inicial_{dt.datetime.now(ZONA_HORARIA):%Y%m%d_%H%M}.xlsx",
+                       f"{conf['excel']}_{dt.datetime.now(ZONA_HORARIA):%Y%m%d_%H%M}.xlsx",
                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                       icon=":material/download:", type="primary", key="analisis_excel")
+                       icon=":material/download:", type="primary", key=f"{conf['clave']}_excel")
 
 
 # =====================================================================
