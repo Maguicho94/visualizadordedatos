@@ -569,6 +569,26 @@ def buscar_hoja_por_nombre(wb, *claves):
             return ws
     return None
 
+def celda_junto_a(ws, etiqueta, por_defecto):
+    """(fila, columna) de la celda a la derecha de la etiqueta (p. ej. «Nombre del CE» → B5)."""
+    for fila in ws.iter_rows():
+        for celda in fila:
+            if isinstance(celda.value, str) and quitar_acentos(celda.value).strip() == etiqueta:
+                return celda.row, celda.column + 1
+    c = ws[por_defecto]
+    return c.row, c.column
+
+def muestra_ab(ws):
+    """Recorte de «A-B Datos» con el nombre y el código del CE (para mostrar cuál está vacío o no coincide).
+    Solo filas de esas etiquetas y la de arriba: nombre, código, departamento y distrito; no datos de personas."""
+    pos = {"nombre": celda_junto_a(ws, "nombre del ce", "B5"),
+           "codigo": celda_junto_a(ws, "codigo de infraestructura", "D5")}
+    filas = sorted({f for f, _ in pos.values()})
+    rango = range(max(1, filas[0] - 1), filas[-1] + 2)
+    ncol = max(4, max(c for _, c in pos.values()))
+    return {"hoja": ws.title, "pos": pos, "cols": [get_column_letter(c) for c in range(1, ncol + 1)],
+            "filas": [(r, [formatear(ws.cell(r, c).value) for c in range(1, ncol + 1)]) for r in rango]}
+
 def valor_junto_a(ws, etiqueta, por_defecto):
     """Valor a la derecha de la celda cuyo texto es «etiqueta» (p. ej. «Nombre del CE» → B5)."""
     for fila in ws.iter_rows():
@@ -608,7 +628,11 @@ def leer_autoevaluacion(contenido):
         perfil = perfil_de_libro(wb)
     except Exception:
         perfil = None
-    return {"nombre": nombre, "codigo": codigo, "indicadores": indicadores,
+    try:
+        ab = muestra_ab(ws_ab)
+    except Exception:
+        ab = None
+    return {"nombre": nombre, "codigo": codigo, "indicadores": indicadores, "muestra_ab": ab,
             "hoja_metricas": ws_m.title, "metricas": metricas, "perfil": perfil,
             "huella": hashlib.sha256(contenido).hexdigest()[:16]}
 
@@ -992,6 +1016,18 @@ def aplicar_estilos():
                      border:1px solid #C9D3DF; text-align:center; }}
       .muestra td {{ border:1px solid #D5DEE8; padding:2px 6px; max-width:160px; white-space:nowrap;
                      overflow:hidden; text-overflow:ellipsis; }}
+      .ab-caja {{ border:1px solid #D5DEE8; border-radius:8px; padding:10px 12px; margin:6px 0 8px; background:#FAFBFD; }}
+      .ab-titulo {{ color:{c['primario']}; font-weight:700; font-size:0.88rem; margin-bottom:6px; }}
+      .ab-muestra {{ font-size:0.8rem; }}
+      .ab-muestra td {{ min-width:110px; max-width:240px; height:26px; }}
+      .ab-muestra td.ab-vacia, .ab-muestra td.ab-diferente {{ background:#FDECEC; outline:2px solid #B42318;
+                                                             outline-offset:-2px; font-weight:700; color:#B42318; }}
+      .ab-muestra td.ab-correcta {{ background:#E2EFDA; outline:2px solid #375623; outline-offset:-2px; color:#375623; }}
+      .ab-nota {{ display:block; font-size:0.7rem; font-weight:700; }}
+      .ab-leyenda {{ font-size:0.75rem; color:{c['texto_suave']}; margin-top:4px; }}
+      .ab-cuadro {{ display:inline-block; width:11px; height:11px; border-radius:2px; margin:0 3px -1px 8px; }}
+      .ab-cuadro.ab-vacia, .ab-cuadro.ab-diferente {{ background:#FDECEC; border:2px solid #B42318; }}
+      .ab-cuadro.ab-correcta {{ background:#E2EFDA; border:2px solid #375623; }}
       .muestra td.foco {{ background:#FFF2CC; outline:2px solid #B42318; outline-offset:-2px; font-weight:700; }}
       /* Datos redactados en la autoevaluación: verde = concuerda, rojo = discrepa, gris = sin referencia */
       .tarjeta.auto.concuerda {{ background:#E2EFDA; border:1px solid #A9D08E; }}
@@ -1316,8 +1352,10 @@ def pedir_contrasena():
                      f"{MINUTOS_BLOQUEO} minutos.")
     return False
 
+# «w_tipo_revision» (opción del punto 3) también se borra: al volver al paso 3 con «Cambiar archivos», el punto 3 queda
+# sin marcar y el avatar vuelve a recordar «3. ¿Qué autoevaluación está revisando?».
 CLAVES_ARCHIVOS = ("libro", "auto", "auto_nombre", "_resultado_horarios", "_resumen_visto", "tipo_revision",
-                   "_registro_hecho", "_registro_pendiente", "_confirmar_salida", "_perfil_guardado")
+                   "_registro_hecho", "_registro_pendiente", "_confirmar_salida", "_perfil_guardado", "w_tipo_revision")
 CLAVES_HORARIOS = ("_horario_director", "_horario_tge")   # ver fuente_horario (hoja C4.2)
 
 def claves_horario(clave):
@@ -1471,8 +1509,60 @@ def pedir_archivos():
         st.error(f"La autoevaluación corresponde a «{auto['nombre'] or 'sin nombre'}» (código "
                  f"{auto['codigo'] or 'sin código'}), pero el archivo de indicadores es de "
                  f"{libro['centro'] or 'otro CE'}. Revise que ambos archivos sean del mismo Centro Escolar.")
+        mostrar_ab_inconsistente(libro, auto, nombre_auto)
         return None
     return libro, auto, nombre_auto, tipo
+
+def mostrar_ab_inconsistente(libro, auto, nombre_archivo):
+    """Imagen tipo Excel de la hoja «A-B Datos» de la autoevaluación con las celdas del nombre y del código del CE
+    resaltadas (vacías o que no coinciden con el archivo de Indicadores) y la indicación para el líder de calidad."""
+    m = auto.get("muestra_ab")
+    if not m:
+        return
+    codigo_ind = codigo_ce(libro)
+    nombre_ind = libro.get("centro", "").split("—")[-1].strip()
+    def revisar(clave, valor):
+        if vacio(valor):
+            return "vacia", "vacía"
+        if clave == "codigo":
+            ok = valor.replace(" ", "").split(".")[0] == codigo_ind
+        else:
+            ok = concordancia_autoevaluacion(libro, {**auto, "codigo": codigo_ind, "nombre": valor})[1]
+        return ("correcta", "coincide") if ok else ("diferente", "no coincide")
+    marcas = {}                                          # (fila, letra) -> (clase, texto)
+    for clave, (f, c) in m["pos"].items():
+        valor = next((t[c - 1] for r, t in m["filas"] if r == f), "")
+        marcas[(f, get_column_letter(c))] = revisar(clave, valor)
+    cab = "".join(f"<th>{l}</th>" for l in m["cols"])
+    cuerpo = ""
+    for r, textos in m["filas"]:
+        tds = ""
+        for l, t in zip(m["cols"], textos):
+            clase, nota = marcas.get((r, l), ("", ""))
+            contenido = esc(recortar(t, 40)) if t else ""
+            if clase:
+                contenido = (f"{contenido or '&nbsp;'}<span class='ab-nota'>{'⚠️ ' if clase != 'correcta' else '✔ '}"
+                             f"{esc(nota)}</span>")
+            tds += f"<td class='ab-{clase}'>{contenido}</td>" if clase else f"<td>{contenido}</td>"
+        cuerpo += f"<tr><th>{r}</th>{tds}</tr>"
+    (fn, cn), (fc, cc) = m["pos"]["nombre"], m["pos"]["codigo"]
+    celda_n, celda_c = f"{get_column_letter(cn)}{fn}", f"{get_column_letter(cc)}{fc}"
+    st.markdown(
+        f"<div class='ab-caja'><div class='ab-titulo'>📄 {esc(nombre_archivo or 'Autoevaluación')} · hoja "
+        f"«{esc(m['hoja'])}»</div><div class='muestra-cont'><table class='muestra ab-muestra'><thead><tr><th></th>"
+        f"{cab}</tr></thead><tbody>{cuerpo}</tbody></table></div>"
+        f"<div class='ab-leyenda'><span class='ab-cuadro ab-vacia'></span>vacía "
+        f"<span class='ab-cuadro ab-diferente'></span>no coincide con Indicadores "
+        f"<span class='ab-cuadro ab-correcta'></span>coincide</div></div>", unsafe_allow_html=True)
+    st.markdown(
+        f"<div class='veredicto mal'>👉 <b style='display:inline'>Indicación para el líder de calidad:</b> en la hoja "
+        f"«{esc(m['hoja'])}» del instrumento de autoevaluación, los datos del Centro Escolar están vacíos o no coinciden "
+        f"con el archivo de Indicadores. Revise esa información con el equipo directivo y vuelva a cargar la autoevaluación:"
+        f"<ul><li><b style='display:inline'>{celda_n} · Nombre del CE:</b> {esc(nombre_ind or '—')}</li>"
+        f"<li><b style='display:inline'>{celda_c} · Código de infraestructura:</b> {esc(codigo_ind or '—')}</li>"
+        f"<li>Guarde el archivo y súbalo otra vez en el punto <b style='display:inline'>2. Subir autoevaluación del "
+        f"Centro Escolar</b> (pulse la «x» del archivo actual y suba el corregido); luego pulse «Continuar».</li></ul>"
+        f"</div>", unsafe_allow_html=True)
 
 def _sincronizar(origen, destino):
     st.session_state[destino] = st.session_state[origen]
