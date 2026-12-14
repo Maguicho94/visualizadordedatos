@@ -10,7 +10,7 @@
 # =====================================================================
 # PARTE 0 · CONFIGURACIÓN
 # =====================================================================
-import os, re, io, json, html, hmac, hashlib, threading, time, unicodedata, datetime as dt
+import os, re, io, json, html, base64, hmac, hashlib, threading, time, unicodedata, datetime as dt
 import openpyxl
 import pandas as pd
 import requests
@@ -1007,8 +1007,24 @@ def aplicar_estilos():
       [class*="st-key-xlsx_"] [data-testid="stElementToolbarButton"]:has(button[aria-label="Download as CSV"]) {{
         display:none; }}
 
+      /* Avatar de recordatorio del paso 3 (avatar_recordatorio): personaje + globo de diálogo */
+      .avatar-guia {{ display:flex; align-items:flex-start; gap:14px; margin:6px 0 14px; }}
+      .avatar-guia img {{ width:96px; height:96px; flex:0 0 96px; animation:avatar-saludo 2.4s ease-in-out 3; }}
+      .avatar-globo {{ position:relative; flex:1; background:#FFF8E5; color:{c['texto']}; border:2px solid #F2B84B;
+                       border-radius:12px; padding:10px 14px; font-size:0.93rem; line-height:1.45; }}
+      .avatar-globo::before {{ content:""; position:absolute; left:-12px; top:26px; border:10px solid transparent;
+                               border-right-color:#F2B84B; border-left:0; }}
+      .avatar-globo .quien {{ font-weight:700; color:{c['primario']}; margin-bottom:3px; }}
+      .avatar-globo ul {{ margin:6px 0 4px 0; padding-left:20px; }}
+      .avatar-globo li {{ margin-bottom:3px; }}
+      .avatar-guia.listo .avatar-globo {{ background:#E2EFDA; border-color:#548235; }}
+      .avatar-guia.listo .avatar-globo::before {{ border-right-color:#548235; }}
+      @keyframes avatar-saludo {{ 0%,100% {{ transform:translateY(0); }} 50% {{ transform:translateY(-6px); }} }}
+
       /* ---------- Tabletas y celulares ---------- */
       @media (max-width: 768px) {{
+        .avatar-guia img {{ width:64px; height:64px; flex-basis:64px; }}
+        .avatar-globo {{ font-size:0.86rem; }}
         .st-key-nav_movil {{ display:block; }}
         .block-container {{ padding:3.4rem 0.8rem 1.5rem; }}
         .cabecera {{ font-size:1.05rem; padding:10px 12px; }}
@@ -1304,6 +1320,44 @@ def olvidar_archivos():
     for clave in claves:
         st.session_state.pop(clave, None)
 
+# Avatar de recordatorio del paso 3: personaje dibujado en SVG (sin archivos externos) con un globo de diálogo que
+# recuerda elegir el tipo de revisión (punto 3), dice dónde está y explica cada opción. Al elegir, cambia a verde.
+AVATAR_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+<circle cx="60" cy="60" r="58" fill="#DCE6F2"/>
+<path d="M22 112c4-22 20-32 38-32s34 10 38 32z" fill="#1F4E79"/>
+<path d="M50 80l10 14 10-14z" fill="#FFFFFF"/>
+<rect x="53" y="66" width="14" height="16" rx="5" fill="#E8B48A"/>
+<circle cx="60" cy="48" r="24" fill="#F3C9A1"/>
+<path d="M35 46c0-16 11-26 25-26s25 10 25 26c-5-9-14-13-25-13s-20 4-25 13z" fill="#4A3426"/>
+<circle cx="51" cy="49" r="7.5" fill="none" stroke="#1E2A38" stroke-width="2"/>
+<circle cx="69" cy="49" r="7.5" fill="none" stroke="#1E2A38" stroke-width="2"/>
+<path d="M58.5 49h3" stroke="#1E2A38" stroke-width="2"/>
+<circle cx="51" cy="49" r="2.4" fill="#1E2A38"/><circle cx="69" cy="49" r="2.4" fill="#1E2A38"/>
+<path d="M51 60q9 7 18 0" fill="none" stroke="#9C4A2F" stroke-width="2.4" stroke-linecap="round"/>
+<circle cx="44" cy="58" r="3.5" fill="#F2A08A" opacity=".55"/><circle cx="76" cy="58" r="3.5" fill="#F2A08A" opacity=".55"/>
+<rect x="76" y="86" width="22" height="26" rx="3" fill="#FFFFFF" stroke="#F2B84B" stroke-width="2.5"/>
+<path d="M80 94h14M80 100h14M80 106h9" stroke="#5B6B7C" stroke-width="2"/>
+</svg>"""
+
+def avatar_recordatorio(tipo):
+    """Globo del avatar en el paso 3. tipo = opción ya elegida en el punto 3 (o None si aún no se elige)."""
+    img = "data:image/svg+xml;base64," + base64.b64encode(AVATAR_SVG.encode("utf-8")).decode("ascii")
+    if tipo:
+        texto = (f"<div class='quien'>¡Muy bien! ✅</div>Marcó la autoevaluación <b>{esc(tipo)}</b> en el punto 3. "
+                 "Si no es la que tiene en sus manos, cámbiela antes de pulsar «Continuar».")
+    else:
+        texto = ("<div class='quien'>¡Hola! Antes de continuar, un recordatorio 👋</div>"
+                 "No olvide seleccionar el punto <b>3. ¿Qué autoevaluación está revisando?</b> Está <b>más abajo "
+                 "en esta misma pantalla</b>, debajo de los campos para subir los dos archivos, justo antes del botón "
+                 "«Continuar». Tiene dos opciones:"
+                 "<ul><li><b>Inicial:</b> es la autoevaluación <b>tal como quedó después de la formación</b>, la primera "
+                 "entrega del equipo directivo (puede tener inconsistencias).</li>"
+                 "<li><b>Corregida:</b> es la autoevaluación <b>finalizada en la visita en campo</b>, después de pedir "
+                 "al equipo directivo que solvente las inconsistencias.</li></ul>"
+                 "Elegir bien la opción permite que supervisión compare el antes y el después de cada Centro Escolar.")
+    st.markdown(f"<div class='avatar-guia{' listo' if tipo else ''}'><img src='{img}' alt='Asistente'>"
+                f"<div class='avatar-globo'>{texto}</div></div>", unsafe_allow_html=True)
+
 def pedir_archivos():
     """Pantalla del paso 3. Devuelve (libro, autoevaluación, nombre, tipo) al pulsar «Continuar» con los dos
     archivos válidos, del mismo CE y con el tipo de revisión elegido; si no, None (los errores se muestran en pantalla)."""
@@ -1311,6 +1365,7 @@ def pedir_archivos():
                 "Los dos archivos son obligatorios: suba cada Excel (.xlsx), indique "
                 "qué autoevaluación revisa y pulse «Continuar».</div>",
                 unsafe_allow_html=True)
+    avatar_recordatorio(st.session_state.get("w_tipo_revision"))   # recordatorio del punto 3 (más abajo)
     st.markdown("<div class='interes-titulo'>1. Subir archivo de indicadores del Centro Escolar (obligatorio)</div>",
                 unsafe_allow_html=True)
     elegir_indicadores = origen_archivo("indicadores", con_ejemplo=True)
