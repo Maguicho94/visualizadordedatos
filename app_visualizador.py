@@ -97,7 +97,9 @@ MAPA_AUTOEVALUACION = {
     "C2.2": {"celdas": ["U6", "V6"]},
     "C2.3": {"celdas": ["U4", "V4"]},
     "C2.4": {"celdas": ["V6", "W6", "X6", "Y6", "Z6", "AA6"], "pct": True},
-    "C2.5": {"celdas": ["F5", "J5"]},                 # Medio+Alto final · docentes con TEACH inicial y final
+    # Medio+Alto final USADO EN EL CÁLCULO (K, no F: F no cuenta a los docentes con el TEACH final hecho en otro CE ni
+    # aplica el tope; el % oficial G es K ÷ J) · docentes con TEACH inicial y final usados en el cálculo (J)
+    "C2.5": {"celdas": ["K5", "J5"]},
     "C3.1": {"celdas": ["F3", "G3"], "pct": True},     # Matemáticas · Lenguaje
     "C3.3": {"celdas": ["S3", "T3"], "pct": True},
     "C3.5": {"celdas": ["E2", "F2"], "pct": True},
