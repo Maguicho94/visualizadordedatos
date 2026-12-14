@@ -4219,7 +4219,7 @@ def mostrar_registro_revisiones():
 # «Revisión del CE», en la pestaña «completitud» de la hoja de registro); (2) archivos que el supervisor sube aquí
 # (.xlsx o .zip), que no se guardan; (3) los grupos de capacitación de Formación de Directores: qué líderes de
 # calidad (capacitadores) capacitaron a cada CE; (4) el registro de revisiones (consistencia de «Datos de métricas» en la revisión inicial).
-TITULO_ANALISIS = ("Análisis exhaustivo de autoevaluación etapa inicial "
+TITULO_ANALISIS = ("Análisis de autoevaluación etapa inicial "
                    "(proceso finalizado en semana de formación)")
 COLUMNAS_COMPLETITUD = ["fecha", "codigo_ce", "nombre_ce", "tipo_revision", "registrado_por", "archivo", "huella",
                         "seccion", "datos"]
@@ -4239,7 +4239,7 @@ COL_GRUPO = "Grupo de capacitación"                  # trío o cuarteto de líd
 
 # Análisis de la visita en campo: el mismo análisis, con las autoevaluaciones CORREGIDAS y las parejas de líderes que
 # visitaron a cada CE (página «Programación de Visitas…» o su versión cifrada «programacion_visitas.cifrado»).
-TITULO_CAMPO = ("Análisis exhaustivo de autoevaluación visita en campo "
+TITULO_CAMPO = ("Análisis de autoevaluación visita en campo "
                 "(proceso de corrección con visita a los CE)")
 ARCHIVO_VISITAS = os.path.join(CARPETA, "programacion_visitas.cifrado")   # cifrar_programacion.py
 ETAPAS = {
