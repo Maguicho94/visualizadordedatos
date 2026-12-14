@@ -89,6 +89,8 @@ DATOS_INTERES = {
 #   "escala": 100 si el archivo del CE guarda el porcentaje como 82.69 y la autoevaluación como 0.8269.
 #   "pct": True si los datos de la autoevaluación son porcentajes guardados como fracción (se muestran con %).
 #   "horarios": True -> se compara con el resultado de la comparación de horarios (hoja C4.2).
+#   "dato_director": True -> TODOS los datos los proporciona el Director: no se comparan (cualquier dato es válido).
+#   "director": [índices] -> datos sueltos que proporciona el Director (sin equivalente en Indicadores ni Consolidado).
 #   "entero": True si la celda de la autoevaluación tiene formato sin decimales y guarda el dato redondeado
 #             (p. ej. 8.5 horas quedan como 9): se acepta como concordante el entero más cercano a la referencia.
 MAPA_AUTOEVALUACION = {
@@ -104,14 +106,14 @@ MAPA_AUTOEVALUACION = {
     "C3.1": {"celdas": ["F3", "G3"], "pct": True},     # Matemáticas · Lenguaje
     "C3.3": {"celdas": ["S3", "T3"], "pct": True},
     "C3.5": {"celdas": ["E2", "F2"], "pct": True},
-    "C4.1": {"celdas": [None, "C2", None]},            # SIGES (sin dato en el CE) · LXP · ajuste
+    "C4.1": {"celdas": [None, "C2", None], "director": [0]},   # SIGES (dato del Director) · LXP · ajuste
     "C4.2": {"horarios": True},                        # secciones que coinciden · total de secciones
     "C4.3": {"celdas": ["F4", "D4"], "escala": 100, "pct": True},   # Matemáticas · Lenguaje (orden invertido)
     "C5.2": {"celdas": ["C5", None, "F5", "H5", "J5", "L5", "N5"]},  # TEACH inicial · may (no hay) · jun … oct
     "C5.3": {"celdas": ["D5", "C5"]},                  # con retroalimentación · total (orden invertido)
     "C5.4": {"celdas": ["J2", "K2", "L2"], "entero": True},   # la autoevaluación redondea las horas (8.5 -> 9)
     "C5.5": {"celdas": ["F5", "E5"]},                  # ejecutadas · totales (orden invertido)
-    "C5.6": {"celdas": [None, "D4"]},                  # con seguimiento (dato del Director) · total
+    "C5.6": {"celdas": [None, "D4"], "director": [0]}, # con seguimiento (dato del Director) · total
     "C6.1": {"celdas": ["G2", "F2"]},                  # días con internet · días monitoreados
     # Datos que proporciona el Director: cualquier dato escrito es válido (no se compara con Indicadores ni Consolidado)
     "C6.2": {"celdas": ["C7", "E7", "D7", "F7"], "dato_director": True},
@@ -2035,6 +2037,117 @@ def mostrar_ubicaciones(items):
     st.caption("Muestra visual: recorte de cada archivo; la celda del dato está resaltada en amarillo. "
                "Las filas y columnas usan la numeración del Excel original.")
 
+# «Hojas sin datos para comparar» del resumen: qué hojas son (por categoría) y qué datos aporta el Director -----------
+EXPLICACION_SIN_COMPARAR = """
+**Qué cuenta esta cifra**
+Las hojas del archivo de Indicadores que **no tienen datos de interés para comparar** con la autoevaluación ni con el
+Consolidado. No son errores: la app no puede marcarlas como ✅ ni como ❌, por eso quedan aparte.
+
+**Por qué una hoja queda sin comparar**
+
+| Categoría | Qué es | Por qué no se compara |
+|---|---|---|
+| Descripción de los indicadores | La hoja con la métrica, el cálculo y la rúbrica de cada indicador | Es texto de referencia; no trae datos del CE. |
+| Anexos | Hojas de respaldo de un indicador (p. ej. «5.3 Anexo»): el detalle por docente, estudiante o sección | El dato que se compara está en la hoja principal del indicador; el anexo solo lo respalda. |
+| C4.2 · Horarios | Cumplimiento de horario | Se compara solo cuando el usuario sube los horarios del **Director** y del **TGE** en esa hoja. |
+| Otras hojas | Hojas sin datos de interés definidos | No tienen un dato equivalente en la autoevaluación. |
+
+Ejemplo: un archivo con 28 hojas, 20 comparadas y 8 sin comparar (la descripción, 6 anexos y C4.2 sin horarios).
+
+**Datos que proporciona el Director**
+Algunos datos de la autoevaluación los entrega el Director del Centro Escolar y no existe otra fuente con la cual
+contrastarlos. La app **no los compara** y **cualquier dato escrito se toma como válido**; solo se pide que no queden en
+blanco. Están en la segunda tabla de abajo, con el valor que escribió el equipo directivo.
+
+- **C6.2 Equipos operativos:** los cuatro datos (docentes y estudiantes PME, y cuántos tienen equipo operativo). Su hoja
+  sí cuenta como comparada (✅), porque se revisa que los datos estén escritos.
+- **C5.6 Seguimiento a la inasistencia:** «estudiantes con inasistencia > 50 % con seguimiento documentado». El total de
+  estudiantes con inasistencia > 50 % sí se compara.
+- **C4.1 Información actualizada de estudiantes:** «estudiantes PME registrados en SIGES». Los estudiantes PME en el LXP
+  sí se comparan.
+- **C4.2 Horarios:** el horario que propone el Director se contrasta con el validado por el TGE, no con el Consolidado.
+"""
+
+def categoria_sin_comparar(libro, nombre):
+    """Categoría de una hoja que no se pudo comparar (ver EXPLICACION_SIN_COMPARAR)."""
+    desc = buscar_hoja_descripcion(libro["hojas"])
+    if desc and desc["nombre"] == nombre:
+        return "Descripción de los indicadores"
+    if "anexo" in quitar_acentos(nombre):
+        return "Anexos"
+    if codigo_de_hoja(nombre) == CODIGO_HOJA_HORARIOS:
+        return "C4.2 · Horarios (faltan los horarios del Director y del TGE)"
+    return "Otras hojas"
+
+def hojas_sin_comparar(libro, estado):
+    """Tabla (Categoría, Hoja, Indicador) de las hojas sin datos para comparar, ordenada por categoría."""
+    sin = [n for n in libro["hojas"] if n not in estado]
+    return pd.DataFrame({"Categoría": [categoria_sin_comparar(libro, n) for n in sin], "Hoja": sin,
+                         "Indicador": [codigo_de_hoja(n) or "—" for n in sin]}).sort_values("Categoría", kind="stable")
+
+def dibujar_desglose_sin_comparar(lz, libro, estado, comparacion, util):
+    """En el informe PDF/PNG: hojas sin datos para comparar por categoría y datos proporcionados por el Director."""
+    azul, blanco = COLORES["primario"], "white"
+    sin = hojas_sin_comparar(libro, estado)
+    lz.y += 10
+    lz.texto(f"Hojas sin datos para comparar: {len(sin)}", 21, COLORES["texto_suave"], True, despues=2)
+    lz.texto("No son errores: son hojas sin datos de interés para comparar (descripción, anexos de respaldo y C4.2 "
+             "mientras no se suban los horarios del Director y del TGE).", 15, COLORES["texto_suave"], despues=4)
+    if len(sin):
+        anchos = [int(util * 0.42), int(util * 0.42)]
+        anchos.append(util - sum(anchos))
+        lz.fila(["Categoría", "Hoja", "Indicador"], anchos, {k: azul for k in range(3)}, {k: blanco for k in range(3)},
+                True, tam=14)
+        for _, r in sin.iterrows():
+            lz.fila([r["Categoría"], r["Hoja"], r["Indicador"]], anchos, tam=14)
+    filas = datos_del_director(comparacion)
+    lz.y += 12
+    lz.texto("Datos proporcionados por el Director", 21, COLORES["primario"], True, despues=2)
+    lz.texto("No se comparan con Indicadores ni Consolidado: cualquier dato escrito es válido; solo se pide que no "
+             "quede en blanco.", 15, COLORES["texto_suave"], despues=4)
+    if not filas:
+        lz.texto("No se cargó la autoevaluación del Centro Escolar o no trae estos datos.", 15, COLORES["texto_suave"])
+        return
+    cols = list(filas[0])
+    anchos = [int(util * p) for p in (0.30, 0.34, 0.14)]
+    anchos.append(util - sum(anchos))
+    lz.fila(cols, anchos, {k: azul for k in range(4)}, {k: blanco for k in range(4)}, True, tam=14)
+    for f in filas:
+        mal = f["Cómo se trata"].startswith("⚠")
+        fondo, color = COLORES_INFORME["v-dif" if mal else "v-ok"]
+        lz.fila([f[c] for c in cols], anchos, {3: fondo}, {3: color}, tam=14)
+    lz.y += 10
+
+def datos_del_director(comparacion):
+    """Filas (indicador, dato, valor escrito en la autoevaluación, cómo se trata) de los datos que proporciona el Director."""
+    filas = []
+    for cod, conf in MAPA_AUTOEVALUACION.items():
+        datos = (comparacion or {}).get(cod)
+        if not datos:
+            continue
+        indices = range(len(datos["filas"])) if conf.get("dato_director") else conf.get("director", [])
+        for k in indices:
+            if k < len(datos["filas"]):
+                etq, va = datos["filas"][k][:2]
+                filas.append({"Indicador": f"{cod} · {datos['titulo']}", "Dato": etq,
+                              "Valor en la autoevaluación": "(en blanco)" if vacio(va) else texto_auto(va, conf),
+                              "Cómo se trata": ("⚠️ En blanco: debe escribirse" if vacio(va) else
+                                                "✅ Válido: no se compara")})
+    return filas
+
+def explicacion_sin_comparar(libro, estado, comparacion):
+    st.markdown(EXPLICACION_SIN_COMPARAR)
+    sin = hojas_sin_comparar(libro, estado)
+    st.markdown(f"**Desglose de las {len(sin)} hojas sin datos para comparar de este archivo**")
+    if len(sin):
+        st.dataframe(sin, hide_index=True, use_container_width=True)
+    st.markdown("**Datos proporcionados por el Director en esta autoevaluación**")
+    filas = datos_del_director(comparacion)
+    if filas:
+        st.dataframe(pd.DataFrame(filas), hide_index=True, use_container_width=True)
+    else:
+        st.caption("No se cargó la autoevaluación del Centro Escolar o no trae estos datos.")
+
 @st.dialog("Resumen de concordancia", width="large")
 def ventana_resumen(libro, estado, verif=None, comparacion=None, consolidado=None, auto=None):
     correctas = [n for n in libro["hojas"] if n in estado and not estado[n]]
@@ -2044,6 +2157,8 @@ def ventana_resumen(libro, estado, verif=None, comparacion=None, consolidado=Non
     c1.metric("✅ Hojas correctas", len(correctas))
     c2.metric("❌ Hojas con inconsistencias", len(incorrectas))
     c3.metric("Hojas sin datos para comparar", sin_comparar)
+    with c3.popover("ℹ️ Explicación y desglose"):
+        explicacion_sin_comparar(libro, estado, comparacion)
     if not incorrectas:
         st.success("Todas las hojas comparadas concuerdan entre Indicadores, Autoevaluación y Consolidado.")
     else:
@@ -2280,6 +2395,7 @@ def dibujar_informe(libro, estado, verif, comparacion, consolidado=None, auto=No
     if correctas:
         lz.texto("Hojas correctas:", 20, "#375623", True, despues=2)
         lz.texto(" · ".join(correctas), 16, despues=10)
+    dibujar_desglose_sin_comparar(lz, libro, estado, comparacion, ANCHO_INFORME - 2 * MARGEN_INFORME)
     lz.texto(LEYENDA_RESUMEN + " La hoja C4.2 se evalúa después de comparar los horarios.",
              14, COLORES["texto_suave"])
     return lz.imagen(), lz.cortes
@@ -3031,7 +3147,10 @@ Basta un dato distinto para que el indicador quede **Inconsistente**; si todos c
 **no** cuentan como error: porcentajes que difieren hasta 0.05 puntos por el redondeo de la autoevaluación; en C5.4, horas
 que la autoevaluación redondeó al entero (8.5 guardado como 9); y celdas en blanco cuando Indicadores dice «Dato no
 disponible» o solo tiene un guion «—». La hoja C4.2 se compara con el resultado de la comparación de horarios Director vs TGE, solo si el revisor subió
-los horarios antes de registrar. Los datos sin referencia para comparar no cuentan.
+los horarios antes de registrar. Los datos sin referencia para comparar no cuentan. Los datos que proporciona el
+Director (los cuatro de C6.2 Equipos operativos, el seguimiento documentado de C5.6 y los estudiantes registrados en
+SIGES de C4.1) no se comparan: cualquier dato
+escrito es válido, y en C6.2 solo cuenta como inconsistencia dejarlo en blanco.
 
 **¿Qué se muestra?**
 - **Avance del registro:** los CE del consolidado según tengan revisión inicial, corregida, ambas o ninguna.
