@@ -1050,12 +1050,28 @@ def aplicar_estilos():
       .avatar-globo li {{ margin-bottom:3px; }}
       .avatar-guia.listo .avatar-globo {{ background:#E2EFDA; border-color:#548235; }}
       .avatar-guia.listo .avatar-globo::before {{ border-right-color:#548235; }}
+      /* Avatar flotante (abajo a la derecha) que recuerda registrar la revisión: avatar_registro_flotante */
+      .avatar-flotante {{ position:fixed; right:18px; bottom:18px; z-index:999990; display:flex; align-items:flex-end;
+                          gap:8px; max-width:340px; pointer-events:none; animation:avatar-entrada .6s ease-out; }}
+      .avatar-flotante img {{ width:76px; height:76px; flex:0 0 76px; order:2;
+                              filter:drop-shadow(0 3px 6px rgba(0,0,0,.25));
+                              animation:avatar-saludo 2.4s ease-in-out infinite; }}
+      .avatar-flotante .globo {{ position:relative; order:1; background:#FFF8E5; color:{c['texto']};
+                                 border:2px solid #F2B84B; border-radius:12px; padding:8px 11px; font-size:0.84rem;
+                                 line-height:1.4; box-shadow:0 4px 14px rgba(0,0,0,.18); margin-bottom:22px; }}
+      .avatar-flotante .globo::after {{ content:""; position:absolute; right:-11px; bottom:14px;
+                                        border:9px solid transparent; border-left-color:#F2B84B; border-right:0; }}
+      .avatar-flotante .globo b {{ color:{c['primario']}; }}
+      @keyframes avatar-entrada {{ from {{ opacity:0; transform:translateY(30px); }} to {{ opacity:1; transform:none; }} }}
       @keyframes avatar-saludo {{ 0%,100% {{ transform:translateY(0); }} 50% {{ transform:translateY(-6px); }} }}
 
       /* ---------- Tabletas y celulares ---------- */
       @media (max-width: 768px) {{
         .avatar-guia img {{ width:64px; height:64px; flex-basis:64px; }}
         .avatar-globo {{ font-size:0.86rem; }}
+        .avatar-flotante {{ right:8px; bottom:8px; max-width:250px; }}
+        .avatar-flotante img {{ width:52px; height:52px; flex-basis:52px; }}
+        .avatar-flotante .globo {{ font-size:0.76rem; padding:6px 9px; margin-bottom:12px; }}
         .st-key-nav_movil {{ display:block; }}
         .block-container {{ padding:3.4rem 0.8rem 1.5rem; }}
         .cabecera {{ font-size:1.05rem; padding:10px 12px; }}
@@ -1388,6 +1404,18 @@ def avatar_recordatorio(tipo):
                  "Elegir bien la opción permite que supervisión compare el antes y el después de cada Centro Escolar.")
     st.markdown(f"<div class='avatar-guia{' listo' if tipo else ''}'><img src='{img}' alt='Asistente'>"
                 f"<div class='avatar-globo'>{texto}</div></div>", unsafe_allow_html=True)
+
+def avatar_registro_flotante(tipo):
+    """Avatar fijo abajo a la derecha en «Revisión del CE» mientras la revisión (Inicial o Corregida) no se registre.
+    Desaparece cuando el usuario pulsa «💾 Registrar revisión …» (panel_registro deja _registro_pendiente en None).
+    No bloquea los clics de la página (pointer-events: none)."""
+    img = "data:image/svg+xml;base64," + base64.b64encode(AVATAR_SVG.encode("utf-8")).decode("ascii")
+    t = tipo.lower()
+    st.markdown(f"<div class='avatar-flotante'><img src='{img}' alt='Asistente'><div class='globo'>"
+                f"<b>¡No olvide registrar! 💾</b><br>Cuando termine de revisar este Centro Escolar, pulse "
+                f"<b>«💾 Registrar revisión {esc(t)}»</b> en la barra lateral izquierda (en celular, ábrala con la "
+                f"flecha de arriba a la izquierda). Así supervisión verá el resultado de la revisión {esc(t)}.</div></div>",
+                unsafe_allow_html=True)
 
 def pedir_archivos():
     """Pantalla del paso 3. Devuelve (libro, autoevaluación, nombre, tipo) al pulsar «Continuar» con los dos
@@ -5968,6 +5996,8 @@ def main():
             hay_dialogo = True
             ventana_resumen(libro, estado, verif, comparacion, consolidado, auto if codigo_ok else None)
     panel_registro(libro, auto, estado, codigo_ok, aviso)   # guarda el resultado para la pestaña de supervisión
+    if st.session_state.get("_registro_pendiente"):   # avatar abajo a la derecha hasta que se registre la revisión
+        avatar_registro_flotante(st.session_state["_registro_pendiente"])
     atender_salida(hay_dialogo)             # recordatorio al cerrar sesión, cambiar archivos o cerrar la página
     nombre = elegir_hoja(libro, estado)
     hoja = libro["hojas"][nombre]
