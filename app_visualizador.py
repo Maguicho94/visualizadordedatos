@@ -1724,69 +1724,116 @@ def html_tabla_textos(tabla, columnas, requeridas, filas):
     return (f"<div class='muestra-cont'><table class='muestra ab-muestra'><thead><tr><th></th>{cab}</tr></thead>"
             f"<tbody>{cuerpo}</tbody></table></div>")
 
-def mostrar_textos_pendientes(auto, nombre_archivo):
-    """Revisión del CE: muestra, como imagen tipo Excel, dónde faltan textos o la prioridad (Sí/No) en la C Matriz
-    (niveles 1 y 2), F.1 Brechas priorizadas y F.2 Buenas prácticas de la autoevaluación, con la indicación para el
-    líder de calidad. Por defecto solo las filas con faltantes; con el interruptor, la tabla completa."""
+SECCION_TEXTOS = "📝 Autoevaluación: textos y prioridades (C Matriz y F Análisis)"   # entrada aparte en «Hojas del archivo»
+
+def resumen_textos(auto):
+    """(celdas sin completar, filas con faltantes) de la autoevaluación, o None si no se pudo revisar."""
     textos = (auto or {}).get("textos")
     if not textos:
+        return None
+    filas = [f for t in textos.values() if t for f in t["filas"] if f["faltas"]]
+    return sum(len(f["faltas"]) for f in filas), len(filas)
+
+def titulo_textos(auto):
+    n = resumen_textos(auto)
+    if n is None:
+        return "📝 Textos y prioridades de la autoevaluación (C Matriz y F Análisis): no se pudieron revisar"
+    return ("📝 Textos y prioridades de la autoevaluación (C Matriz y F Análisis): "
+            + (f"⚠️ {n[0]} celda{'s' if n[0] != 1 else ''} sin completar" if n[0] else "✅ completos"))
+
+def indicaciones_textos(tabla, faltan):
+    """Líneas de la indicación para el líder de calidad: qué escribir o elegir en cada fila y en qué celda."""
+    lineas = []
+    for f in faltan:
+        que = " y ".join(f"{'elegir «Sí» o «No» en' if k == 'prioridad' else 'escribir'} «{tabla['encabezados'][k]}» "
+                         f"(celda {tabla['letras'][k].split(':')[0]}{f['fila']})" for k in f["faltas"])
+        lineas.append((f"Fila {f['fila']} · {f['valores']['codigo']} (nivel {f['nivel']}):", f"{que}."))
+    return lineas
+
+def contenido_textos(auto, nombre_archivo, clave):
+    """Imagen tipo Excel de dónde faltan textos o la prioridad (Sí/No) en la C Matriz (niveles 1 y 2), F.1 Brechas
+    priorizadas y F.2 Buenas prácticas, con la indicación para el líder de calidad. Por defecto solo las filas con
+    faltantes; con el interruptor, la tabla completa. «clave» distingue el interruptor de cada lugar donde se dibuja
+    (sección de la lista de hojas y ventana del resumen de concordancia)."""
+    textos = (auto or {}).get("textos")
+    if not textos:
+        st.caption("No se pudieron revisar las hojas «C Matriz» y «F Análisis» de la autoevaluación.")
         return
-    pendientes = {k: [f for f in (t or {}).get("filas", []) if f["faltas"]] for k, t in textos.items()}
-    n_celdas = sum(len(f["faltas"]) for filas in pendientes.values() for f in filas)
-    titulo = ("📝 Textos y prioridades de la autoevaluación (C Matriz y F Análisis): "
-              + (f"⚠️ {n_celdas} celda{'s' if n_celdas != 1 else ''} sin completar" if n_celdas else "✅ completos"))
-    with st.expander(titulo, expanded=bool(n_celdas)):
-        st.caption(f"Archivo: {nombre_archivo or 'autoevaluación'}. Se revisa que el equipo directivo haya escrito los "
-                   "textos y elegido la prioridad donde el instrumento lo exige. No se revisa si el contenido es adecuado.")
-        completo = st.toggle("Mostrar las tablas completas (no solo las filas con faltantes)", key="w_textos_completo")
-        for clave, (titulo_t, columnas, requeridas, regla) in SECCIONES_TEXTOS.items():
-            tabla = textos.get(clave)
-            st.markdown(f"<div class='ab-titulo'>📄 {esc(titulo_t)}</div>", unsafe_allow_html=True)
-            st.caption(regla)
-            if not tabla:
-                st.caption("No se encontró esta tabla en el archivo de autoevaluación.")
+    st.caption(f"Archivo: {nombre_archivo or 'autoevaluación'}. Se revisa que el equipo directivo haya escrito los "
+               "textos y elegido la prioridad donde el instrumento lo exige. No se revisa si el contenido es adecuado.")
+    completo = st.toggle("Mostrar las tablas completas (no solo las filas con faltantes)", key=f"w_textos_completo_{clave}")
+    for clave_t, (titulo_t, columnas, requeridas, regla) in SECCIONES_TEXTOS.items():
+        tabla = textos.get(clave_t)
+        st.markdown(f"<div class='ab-titulo'>📄 {esc(titulo_t)}</div>", unsafe_allow_html=True)
+        st.caption(regla)
+        if not tabla:
+            st.caption("No se encontró esta tabla en el archivo de autoevaluación.")
+            continue
+        if not tabla["filas"]:
+            st.caption("La tabla no tiene filas: no hay subcategorías en "
+                       + ("nivel 1 o 2." if clave_t == "F1" else "nivel 4." if clave_t == "F2" else "la matriz."))
+            continue
+        faltan = [f for f in tabla["filas"] if f["faltas"]]
+        if not faltan:
+            st.markdown("<div class='veredicto bien'>✅ Completo: no faltan textos ni prioridades en esta tabla."
+                        "</div>", unsafe_allow_html=True)
+            if not completo:
                 continue
-            if not tabla["filas"]:
-                st.caption("La tabla no tiene filas: no hay subcategorías en "
-                           + ("nivel 1 o 2." if clave == "F1" else "nivel 4." if clave == "F2" else "la matriz."))
-                continue
-            faltan = pendientes[clave]
-            if not faltan:
-                st.markdown("<div class='veredicto bien'>✅ Completo: no faltan textos ni prioridades en esta tabla."
-                            "</div>", unsafe_allow_html=True)
-                if not completo:
-                    continue
-            filas = tabla["filas"] if completo else faltan
-            st.markdown(html_tabla_textos(tabla, columnas, requeridas, filas), unsafe_allow_html=True)
-            if faltan:
-                lineas = []
-                for f in faltan:
-                    que = " y ".join(
-                        f"{'elegir «Sí» o «No» en' if k == 'prioridad' else 'escribir'} «{tabla['encabezados'][k]}» "
-                        f"(celda {tabla['letras'][k].split(':')[0]}{f['fila']})" for k in f["faltas"])
-                    lineas.append(f"<li><b style='display:inline'>Fila {f['fila']} · {esc(f['valores']['codigo'])}"
-                                  f" (nivel {esc(f['nivel'])}):</b> {esc(que)}.</li>")
-                st.markdown(f"<div class='veredicto mal'>👉 <b style='display:inline'>Indicación para el líder de calidad:"
-                            f"</b> pida al equipo directivo completar en la hoja «{esc(tabla['hoja'])}»:"
-                            f"<ul>{''.join(lineas)}</ul></div>", unsafe_allow_html=True)
-        st.markdown("<div class='ab-leyenda'><span class='ab-cuadro ab-vacia'></span>falta (obligatorio) "
-                    "<span class='ab-cuadro ab-correcta'></span>completo <span class='ab-cuadro ab-opcional'></span>"
-                    "opcional o no aplica</div>", unsafe_allow_html=True)
+        st.markdown(html_tabla_textos(tabla, columnas, requeridas, tabla["filas"] if completo else faltan),
+                    unsafe_allow_html=True)
+        if faltan:
+            lista = "".join(f"<li><b style='display:inline'>{esc(a)}</b> {esc(b)}</li>"
+                            for a, b in indicaciones_textos(tabla, faltan))
+            st.markdown(f"<div class='veredicto mal'>👉 <b style='display:inline'>Indicación para el líder de calidad:"
+                        f"</b> pida al equipo directivo completar en la hoja «{esc(tabla['hoja'])}»:<ul>{lista}</ul>"
+                        "</div>", unsafe_allow_html=True)
+    st.markdown("<div class='ab-leyenda'><span class='ab-cuadro ab-vacia'></span>falta (obligatorio) "
+                "<span class='ab-cuadro ab-correcta'></span>completo <span class='ab-cuadro ab-opcional'></span>"
+                "opcional o no aplica</div>", unsafe_allow_html=True)
+
+def mostrar_seccion_textos(auto, nombre_archivo):
+    """Sección aparte de la lista «Hojas del archivo» (SECCION_TEXTOS)."""
+    st.markdown(f"<p class='ind-titulo'>{esc(SECCION_TEXTOS)}</p><p class='ind-info'>Revisión de la autoevaluación del "
+                "Centro Escolar: textos y prioridades que el equipo directivo debe completar.</p>", unsafe_allow_html=True)
+    n = resumen_textos(auto)
+    if n and n[0]:
+        st.markdown(f"<div class='veredicto mal'>⚠️ <b style='display:inline'>{n[0]} celda{'s' if n[0] != 1 else ''} sin "
+                    f"completar</b> en {n[1]} fila{'s' if n[1] != 1 else ''}.</div>", unsafe_allow_html=True)
+    elif n:
+        st.markdown("<div class='veredicto bien'>✅ La C Matriz, F.1 y F.2 tienen todos los textos y prioridades que "
+                    "el instrumento exige.</div>", unsafe_allow_html=True)
+    contenido_textos(auto, nombre_archivo, "seccion")
+
+def aviso_textos(auto):
+    """Línea en la parte de arriba de «Revisión del CE» que lleva a la sección aparte de la lista de hojas."""
+    n = resumen_textos(auto)
+    if n and n[0]:
+        st.markdown(f"<div class='veredicto mal'>📝 <b style='display:inline'>Autoevaluación: {n[0]} "
+                    f"celda{'s' if n[0] != 1 else ''} sin completar</b> en la C Matriz y F Análisis (textos o prioridad "
+                    f"Sí/No). Véalas en <b style='display:inline'>«{esc(SECCION_TEXTOS)}»</b>, al final de la lista "
+                    "«Hojas del archivo» de la barra lateral.</div>", unsafe_allow_html=True)
 
 def _sincronizar(origen, destino):
     st.session_state[destino] = st.session_state[origen]
 
-def elegir_hoja(libro, estado=None):
+def elegir_hoja(libro, estado=None, auto=None):
     """Lista de hojas en la barra lateral y, en celulares, un selector arriba de la ficha.
     Ambos controles están sincronizados. Con «estado» (concordancia_por_hoja) cada hoja comparada
-    lleva ✅ si concuerda o ❌ si tiene datos sin concordancia."""
+    lleva ✅ si concuerda o ❌ si tiene datos sin concordancia. Con la autoevaluación, al final se agrega la sección
+    aparte SECCION_TEXTOS (❌ si faltan textos o prioridades; entre paréntesis, las celdas sin completar)."""
     nombres = list(libro["hojas"])
+    textos = resumen_textos(auto)
+    if textos is not None:
+        nombres.append(SECCION_TEXTOS)
     if st.session_state.get("hoja_lateral") not in nombres:
         st.session_state["hoja_lateral"] = st.session_state["hoja_movil"] = nombres[0]
     estado = estado or {}
     def marca(n):
         return "" if n not in estado else ("❌ " if estado[n] else "✅ ")
-    etiqueta = lambda n: f"{marca(n)}{n}  ({len(libro['hojas'][n]['filas'])})"
+    def etiqueta(n):
+        if n == SECCION_TEXTOS:
+            return f"{'❌' if textos[0] else '✅'} {n}  ({textos[0]})"
+        return f"{marca(n)}{n}  ({len(libro['hojas'][n]['filas'])})"
     st.sidebar.header("Hojas del archivo")
     st.sidebar.radio("Hoja", nombres, key="hoja_lateral", label_visibility="collapsed", format_func=etiqueta,
                      on_change=_sincronizar, args=("hoja_lateral", "hoja_movil"))
@@ -2559,6 +2606,11 @@ def ventana_resumen(libro, estado, verif=None, comparacion=None, consolidado=Non
                 mostrar_ubicaciones(ubicaciones_hoja(libro, n, verif, comparacion, consolidado, auto))
     st.caption("Se comparan los datos de interés de cada hoja con el consolidado y con la autoevaluación "
                "(si se cargaron). La hoja C4.2 se evalúa después de comparar los horarios.")
+    if resumen_textos(auto) is not None:       # C Matriz (niveles 1 y 2), F.1 y F.2 de la autoevaluación
+        st.markdown("**Autoevaluación: textos y prioridades (C Matriz y F Análisis)**")
+        n = resumen_textos(auto)[0]
+        with st.expander(titulo_textos(auto), expanded=bool(n)):
+            contenido_textos(auto, st.session_state.get("auto_nombre", ""), "resumen")
     st.markdown("**Guardar los resultados**")
     if archivo_fuente() is None or archivo_fuente(True) is None:
         st.warning("No se encontró la fuente DejaVu Sans: en los archivos descargados las tildes pueden verse "
@@ -2783,10 +2835,62 @@ def dibujar_informe(libro, estado, verif, comparacion, consolidado=None, auto=No
     if correctas:
         lz.texto("Hojas correctas:", 20, "#375623", True, despues=2)
         lz.texto(" · ".join(correctas), 16, despues=10)
+    dibujar_textos_pendientes(lz, auto, ANCHO_INFORME - 2 * MARGEN_INFORME)
     dibujar_desglose_sin_comparar(lz, libro, estado, comparacion, ANCHO_INFORME - 2 * MARGEN_INFORME)
     lz.texto(LEYENDA_RESUMEN + " La hoja C4.2 se evalúa después de comparar los horarios.",
              14, COLORES["texto_suave"])
     return lz.imagen(), lz.cortes
+
+ANCHOS_TEXTOS = {"codigo": 0.07, "subcategoria": 0.21, "resultado": 0.10, "nivel": 0.10}   # resto: columnas de texto
+
+def dibujar_textos_pendientes(lz, auto, util):
+    """En el informe PDF/PNG: filas de la C Matriz (niveles 1 y 2), F.1 y F.2 donde faltan textos o la prioridad
+    (celda en rojo «falta…»; en verde, la obligatoria ya escrita) y la indicación para el líder de calidad."""
+    textos = (auto or {}).get("textos")
+    if not textos:
+        return
+    lz.y += 10
+    lz.texto(titulo_textos(auto).replace("📝 ", ""), 21, COLORES["primario"], True, despues=2)
+    lz.texto("Se revisa que el equipo directivo haya escrito los textos y elegido la prioridad donde el instrumento lo "
+             "exige (no si el contenido es adecuado). Solo se muestran las filas con faltantes.", 15,
+             COLORES["texto_suave"], despues=6)
+    rojo, verde = COLORES_INFORME["v-dif"], COLORES_INFORME["v-ok"]
+    for clave, (titulo_t, columnas, requeridas, regla) in SECCIONES_TEXTOS.items():
+        tabla = textos.get(clave)
+        lz.texto(titulo_t, 17, COLORES["primario"], True, despues=2)
+        lz.texto(regla, 14, COLORES["texto_suave"], despues=4)
+        if not tabla:
+            lz.texto("No se encontró esta tabla en el archivo de autoevaluación.", 15, COLORES["texto_suave"], despues=8)
+            continue
+        faltan = [f for f in tabla["filas"] if f["faltas"]]
+        if not faltan:
+            lz.texto("✔ Completo: no faltan textos ni prioridades." if tabla["filas"] else
+                     "La tabla no tiene filas.", 15, "#375623", True, despues=8)
+            continue
+        fijos = 0.06 + sum(ANCHOS_TEXTOS.get(k, 0) for k in columnas)
+        libres = [k for k in columnas if k not in ANCHOS_TEXTOS]
+        anchos = [int(util * 0.06)] + [int(util * (ANCHOS_TEXTOS.get(k) or (1 - fijos) / len(libres))) for k in columnas]
+        anchos[-1] += util - sum(anchos)
+        cab = ["Fila"] + [f"{tabla['letras'][k]} · {tabla['encabezados'][k]}" for k in columnas]
+        lz.fila(cab, anchos, {i: COLORES["primario"] for i in range(len(cab))}, {i: "white" for i in range(len(cab))},
+                True, tam=13)
+        for f in faltan:
+            celdas, fondos, colores = [str(f["fila"])], {}, {}
+            for i, k in enumerate(columnas, start=1):
+                texto = valor_textos(k, f["valores"][k])
+                if k in f["faltas"]:
+                    texto = f"⚠ {requeridas[k]}" + (f" ({texto})" if texto else "")
+                    fondos[i], colores[i] = rojo
+                elif k in requeridas:
+                    fondos[i], colores[i] = verde
+                celdas.append(texto)
+            lz.fila(celdas, anchos, fondos, colores, tam=13)
+        lz.y += 4
+        lz.texto(f"Indicación para el líder de calidad: pida al equipo directivo completar en la hoja «{tabla['hoja']}»:",
+                 15, "#B42318", True, despues=2)
+        for a, b in indicaciones_textos(tabla, faltan):
+            lz.texto(f"•  {a} {b}", 14, "#B42318", sangria=18, despues=2)
+        lz.y += 8
 
 def informe_png(informe):
     buf = io.BytesIO()
@@ -6338,8 +6442,8 @@ def main():
         if codigo_ok:                       # perfil de llenado para el análisis de Supervisión (B.7b)
             guardar_perfil_una_vez(auto, nombre_auto)
     aviso = st.empty()                      # recordatorio de registrar la revisión (lo llena panel_registro)
-    if auto and codigo_ok:                  # C Matriz (niveles 1 y 2), F.1 y F.2: textos y prioridades sin completar
-        mostrar_textos_pendientes(auto, nombre_auto)
+    if auto and codigo_ok:                  # C Matriz (niveles 1 y 2), F.1 y F.2: aviso que lleva a la sección aparte
+        aviso_textos(auto)
     def comparar():                         # None = no hay autoevaluación del mismo CE
         return (comparar_autoevaluacion(libro, auto, consolidado, st.session_state.get("_resultado_horarios"))
                 if auto and codigo_ok else None)
@@ -6359,7 +6463,10 @@ def main():
     if st.session_state.get("_registro_pendiente"):   # avatar abajo a la derecha hasta que se registre la revisión
         avatar_registro_flotante(st.session_state["_registro_pendiente"])
     atender_salida(hay_dialogo)             # recordatorio al cerrar sesión, cambiar archivos o cerrar la página
-    nombre = elegir_hoja(libro, estado)
+    nombre = elegir_hoja(libro, estado, auto if codigo_ok else None)
+    if nombre == SECCION_TEXTOS:            # sección aparte: textos y prioridades de la autoevaluación
+        mostrar_seccion_textos(auto, nombre_auto)
+        return
     hoja = libro["hojas"][nombre]
     if verif:                               # Indicadores · Autoevaluación · Consolidado de la hoja seleccionada
         mostrar_verificacion(verif, nombre, comparar())
