@@ -1201,6 +1201,17 @@ def aplicar_estilos():
       .avatar-flotante .globo::after {{ content:""; position:absolute; right:-11px; bottom:14px;
                                         border:9px solid transparent; border-left-color:#F2B84B; border-right:0; }}
       .avatar-flotante .globo b {{ color:{c['primario']}; }}
+      /* Avatar de aviso por categoría (arriba a la derecha del cuadro de la hoja en el Resumen): avatar_aviso_hoja */
+      .avatar-aviso {{ display:flex; justify-content:flex-end; margin:0 0 10px; }}
+      .avatar-aviso .cont {{ display:flex; align-items:flex-start; gap:10px; max-width:600px; }}
+      .avatar-aviso img {{ width:72px; height:72px; flex:0 0 72px; order:2; animation:avatar-saludo 2.4s ease-in-out 3; }}
+      .avatar-aviso .globo {{ position:relative; order:1; background:#E8F6F3; color:{c['texto']}; border:2px solid #138D75;
+                              border-radius:12px; padding:8px 12px; font-size:0.84rem; line-height:1.45; margin-top:6px; }}
+      .avatar-aviso .globo::after {{ content:""; position:absolute; right:-11px; top:20px; border:9px solid transparent;
+                                     border-left-color:#138D75; border-right:0; }}
+      .avatar-aviso .globo b {{ color:#0E6655; }}
+      .avatar-aviso .globo .caso {{ display:block; margin-top:6px; padding-top:6px; border-top:1px dashed #138D75;
+                                    color:#B42318; }}
       @keyframes avatar-entrada {{ from {{ opacity:0; transform:translateY(30px); }} to {{ opacity:1; transform:none; }} }}
       @keyframes avatar-saludo {{ 0%,100% {{ transform:translateY(0); }} 50% {{ transform:translateY(-6px); }} }}
 
@@ -1209,6 +1220,8 @@ def aplicar_estilos():
         .avatar-guia img {{ width:64px; height:64px; flex-basis:64px; }}
         .avatar-globo {{ font-size:0.86rem; }}
         .avatar-flotante {{ right:8px; bottom:8px; max-width:250px; }}
+        .avatar-aviso img {{ width:52px; height:52px; flex-basis:52px; }}
+        .avatar-aviso .globo {{ font-size:0.78rem; }}
         .avatar-flotante img {{ width:52px; height:52px; flex-basis:52px; }}
         .avatar-flotante .globo {{ font-size:0.76rem; padding:6px 9px; margin-bottom:12px; }}
         .st-key-nav_movil {{ display:block; }}
@@ -2678,6 +2691,70 @@ def explicacion_sin_comparar(libro, estado, comparacion):
     else:
         st.caption("No se cargó la autoevaluación del Centro Escolar o no trae estos datos.")
 
+# Avatar de aviso por categoría: aparece arriba a la derecha del cuadro de la hoja en el Resumen de concordancia cuando
+# esa hoja tiene inconsistencias, con un recordatorio para el líder de calidad sobre una confusión frecuente. Para agregar
+# otro caso, añada una entrada en AVISOS_RESUMEN: {código: {"texto": HTML del recordatorio, "detectar": función opcional
+# (libro, comparación) -> HTML con lo que se encontró en este CE, o ""}}.
+AVATAR_AVISO_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+<circle cx="60" cy="60" r="58" fill="#D4EFEA"/>
+<path d="M22 112c4-22 20-32 38-32s34 10 38 32z" fill="#138D75"/>
+<path d="M50 80l10 12 10-12z" fill="#FFFFFF"/>
+<rect x="53" y="66" width="14" height="16" rx="5" fill="#C98E62"/>
+<circle cx="60" cy="48" r="24" fill="#DDA77A"/>
+<path d="M36 44c0-15 11-24 24-24s24 9 24 24c-3-6-8-10-14-11-5 4-13 6-22 5-5 1-9 3-12 6z" fill="#1E2A38"/>
+<path d="M45 42q6-4 12 0M63 42q6-4 12 0" fill="none" stroke="#1E2A38" stroke-width="2" stroke-linecap="round"/>
+<circle cx="51" cy="49" r="2.6" fill="#1E2A38"/><circle cx="69" cy="49" r="2.6" fill="#1E2A38"/>
+<path d="M53 60q7 5 14 0" fill="none" stroke="#7B3F2A" stroke-width="2.4" stroke-linecap="round"/>
+<circle cx="86" cy="88" r="13" fill="#FFFFFF" fill-opacity=".7" stroke="#F2B84B" stroke-width="4"/>
+<path d="M95 97l10 10" stroke="#F2B84B" stroke-width="6" stroke-linecap="round"/>
+<path d="M80 86h12M80 91h8" stroke="#138D75" stroke-width="2"/>
+</svg>"""
+
+def detectar_c56(libro, comparacion):
+    """C5.6: ¿se escribió en «Total de estudiantes con inasistencia > 50 %» el «Total estudiantes (121 días)» (columna
+    a la izquierda de D4 en Indicadores, es decir, la matrícula total del PME)?"""
+    datos = (comparacion or {}).get("C5.6")
+    hoja = libro["hojas"].get(datos["hoja"]) if datos and datos["hoja"] else None
+    if not hoja or len(datos["filas"]) < 2:
+        return ""
+    etq, va, celda, ra = datos["filas"][1][:4]
+    if not celda or ra[0] != "valor":
+        return ""
+    (f, c), = celdas_de_rango(celda)
+    total = valor_grid(hoja["grid"], f, c - 1)
+    va = a_numero(va)
+    if not (es_numero(va) and es_numero(total) and es_numero(ra[1])) or valores_iguales(va, ra[1]) \
+            or not valores_iguales(va, total):
+        return ""
+    celda_total = f"{get_column_letter(c - 1)}{f}"
+    return (f"En esta autoevaluación se escribió <b>{esc(formatear(va))}</b> en «{esc(etq)}»: es el «Total estudiantes "
+            f"(121 días)» de Indicadores (celda {celda_total}), no los estudiantes con inasistencia &gt; 50 %. Debe "
+            f"escribirse <b>{esc(formatear(ra[1]))}</b> (celda {esc(celda)}).")
+
+AVISOS_RESUMEN = {
+    "C5.6": {"texto": ("<b>¡Atención, líder de calidad! 🔎</b><br>No confunda la columna <b>«Total estudiantes (121 "
+                       "días)»</b> de Indicadores y Consolidado, que es el registro del PME de la <b>matrícula total</b> "
+                       "del Centro Escolar, con <b>«Estudiantes con inasistencia &gt; 50%»</b>, que es el total registrado "
+                       "por el PME de estudiantes con inasistencia mayor al 50 %. <b>Este último dato</b> es el que el "
+                       "equipo directivo debe colocar en el campo <b>«Total de estudiantes con inasistencia &gt; 50 %»</b> "
+                       "de la autoevaluación (hoja «Datos de métricas»)."),
+             "detectar": detectar_c56},
+}
+
+def avatar_aviso_hoja(libro, nombre_hoja, comparacion):
+    """Avatar con el recordatorio de AVISOS_RESUMEN para la categoría de la hoja (si tiene uno)."""
+    aviso = AVISOS_RESUMEN.get(codigo_de_hoja(nombre_hoja))
+    if not aviso:
+        return
+    try:
+        caso = aviso["detectar"](libro, comparacion) if aviso.get("detectar") else ""
+    except Exception:
+        caso = ""
+    img = "data:image/svg+xml;base64," + base64.b64encode(AVATAR_AVISO_SVG.encode("utf-8")).decode("ascii")
+    st.markdown(f"<div class='avatar-aviso'><div class='cont'><img src='{img}' alt='Asistente'><div class='globo'>"
+                f"{aviso['texto']}{f'<span class=caso>👉 {caso}</span>' if caso else ''}</div></div></div>",
+                unsafe_allow_html=True)
+
 @st.dialog("Resumen de concordancia", width="large")
 def ventana_resumen(libro, estado, verif=None, comparacion=None, consolidado=None, auto=None):
     correctas = [n for n in libro["hojas"] if n in estado and not estado[n]]
@@ -2695,6 +2772,7 @@ def ventana_resumen(libro, estado, verif=None, comparacion=None, consolidado=Non
         st.markdown("**Hojas con inconsistencias que deben revisarse:**")
         for n in incorrectas:
             with st.expander(f"❌ {n} — {len(estado[n])} dato{'s' if len(estado[n]) != 1 else ''}"):
+                avatar_aviso_hoja(libro, n, comparacion)       # recordatorio de la categoría (AVISOS_RESUMEN)
                 st.markdown("\n".join(f"- {esc(p)}" for p in estado[n]))
                 cuadro = verificacion_resumen(verif, n, comparacion)   # qué dato está mal y cuál es el correcto
                 if cuadro:
