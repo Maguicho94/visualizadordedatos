@@ -2042,12 +2042,39 @@ def obtener_consolidado():
         st.sidebar.error(f"No se pudo leer el consolidado: {e}")
         return None
 
+def filas_hoja(verif, nombre_hoja, comparacion=None):
+    """Filas de la verificación de una hoja: las de los datos de interés (DATOS_INTERES) y, al final, los datos de la
+    autoevaluación cuya celda del archivo de Indicadores no es un dato de interés (p. ej. C2.5: «Docentes con TEACH
+    inicial y TEACH final» está en J5, y los datos de interés son K5 y F5). Sin ellas, la tabla no mostraba ese dato
+    aunque estuviera mal escrito. Formato: (hoja, título, celda, valor Indicadores, valor Consolidado, estado)."""
+    filas = [f for f in (verif or {}).get("filas", []) if f[0] == nombre_hoja]
+    datos_auto = (comparacion or {}).get(codigo_de_hoja(nombre_hoja))
+    if not filas or not datos_auto or datos_auto["hoja"] != nombre_hoja:
+        return filas
+    vistas, conf_di = {f[2] for f in filas}, DATOS_INTERES.get(nombre_hoja, {})
+    for etq, va, celda, ra, ea, rc, ec in datos_auto["filas"]:
+        if not celda or not re.fullmatch(r"[A-Z]{1,3}\d+", celda) or celda in vistas or ra[0] != "valor":
+            continue
+        fmt = formato_dato(conf_di, celda)
+        texto_i = texto_valor(ra[1], *fmt) or "—"
+        if rc[0] == "valor":
+            estado = ("ok" if valores_iguales(ra[1], rc[1]) else
+                      "vacio_con" if sin_valor(rc[1]) and not sin_valor(ra[1]) else "dif")
+            texto_c = texto_valor(rc[1], *fmt) or "—"
+        else:
+            estado, texto_c = "no_encontrado", ESTADOS_AUTO.get(rc[0], ("—",))[0].lstrip("— ")
+        if estado in ("no_encontrado", "vacio_con") and ea == "ok":
+            estado = "falta_con"                         # igual que ajustar_falta_consolidado
+        filas.append((nombre_hoja, etq, celda, texto_i, texto_c, estado))
+        vistas.add(celda)
+    return filas
+
 def preparar_verificacion(verif, nombre_hoja, comparacion=None):
     """Cuadro «Verificación con el consolidado» de una hoja: valor del archivo de Indicadores, lo escrito en
     la Autoevaluación (si se cargó y tiene un dato equivalente) y el Consolidado. Autoevaluación y
     Consolidado se pintan de verde si coinciden con Indicadores y de rojo si no.
     Devuelve (etiqueta, hay diferencias, tabla HTML) o None si la hoja no tiene datos de interés."""
-    filas = [f for f in (verif or {}).get("filas", []) if f[0] == nombre_hoja]
+    filas = filas_hoja(verif, nombre_hoja, comparacion)
     if not filas:                                       # hoja sin datos de interés (anexos, descripción…)
         return None
     # celda del archivo de Indicadores -> (valor en la autoevaluación, estado frente a Indicadores, conf)
@@ -2152,7 +2179,7 @@ def verificacion_resumen(verif, nombre_hoja, comparacion=None):
     """{"etiqueta", "hay_error", "filas": [[(texto, clase)] por columna de CABECERA_RESUMEN], "tabla" (HTML),
     "indicacion": {"bloque", "corregir": [(dato, escrito, correcto)], "revisar": [texto]}} o None si la hoja
     no tiene datos de interés. clases: ref | v-ok | v-dif | v-nd | v-correcto | ""."""
-    filas = [f for f in (verif or {}).get("filas", []) if f[0] == nombre_hoja]
+    filas = filas_hoja(verif, nombre_hoja, comparacion)
     if not filas:
         return None
     cod = codigo_de_hoja(nombre_hoja)
@@ -2427,7 +2454,7 @@ def ubicaciones_hoja(libro, nombre_hoja, verif, comparacion, consolidado, auto):
     clase = {"ok": "v-ok", "dif": "v-dif"}
     # datos de la verificación con el consolidado y de la autoevaluación, por celda del archivo de Indicadores
     orden, titulos, est_con, val_con = [], {}, {}, {}
-    for h, t, c, va, vc, e in (verif or {}).get("filas", []):
+    for h, t, c, va, vc, e in filas_hoja(verif, nombre_hoja, comparacion):
         if h == nombre_hoja:
             titulos[c], est_con[c], val_con[c] = t, e, vc
             if e in ("dif", "no_encontrado", "vacio_con"):
@@ -2449,7 +2476,7 @@ def ubicaciones_hoja(libro, nombre_hoja, verif, comparacion, consolidado, auto):
         es_celda = bool(re.fullmatch(r"[A-Z]{1,3}\d+", clave))
         k_auto = por_celda_auto.get(clave)
         titulo = titulos.get(clave) or (k_auto[1] if k_auto else clave)
-        if k_auto and titulos.get(clave):
+        if k_auto and titulos.get(clave) and titulos[clave] != k_auto[1]:
             titulo += f" — en la autoevaluación: «{k_auto[1]}»"
         # 1) Indicadores
         if es_celda:
