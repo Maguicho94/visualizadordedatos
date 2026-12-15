@@ -542,11 +542,30 @@ def verificar_con_consolidado(libro, consolidado):
             else:
                 vi = valor_grid(grid, f, c)
                 vc = valor_tabla(tabla, pos, fila_con, f, c)
-                estado = "ok" if valores_iguales(vi, vc) else "dif"
+                # vacio_con: Indicadores tiene el dato y el consolidado no (celda vacía o guion); ver ajustar_falta_consolidado
+                estado = ("ok" if valores_iguales(vi, vc) else
+                          "vacio_con" if sin_valor(vc) and not sin_valor(vi) else "dif")
                 texto_con = texto_valor(vc, *formato_dato(conf, celda)) or "—"
             filas.append((nombre, titulo, celda, texto, texto_con, estado))
             por_celda[(nombre, celda)] = (estado, texto_con)
     return {"codigo": codigo, "filas": filas, "por_celda": por_celda}
+
+def ajustar_falta_consolidado(verif, comparacion):
+    """Dato que FALTA en el consolidado (el CE o la hoja no aparece: «no_encontrado»; o la celda está vacía:
+    «vacio_con») pero existe en Indicadores y concuerda con lo escrito en la autoevaluación: no es inconsistencia.
+    Su estado pasa a «falta_con» (se muestra como correcto, con la nota de que falta en el consolidado).
+    Si la autoevaluación no trae ese dato o no concuerda con Indicadores, sigue contando como inconsistencia."""
+    if not verif or not comparacion:
+        return verif
+    auto_ok = {(d["hoja"], celda): ea == "ok" for d in comparacion.values() if d["hoja"]
+               for _, _, celda, _, ea, _, _ in d["filas"] if celda}
+    filas, por_celda = [], {}
+    for h, t, c, va, vc, e in verif["filas"]:
+        if e in ("no_encontrado", "vacio_con") and auto_ok.get((h, c)):
+            e = "falta_con"
+        filas.append((h, t, c, va, vc, e))
+        por_celda[(h, c)] = (e, vc)
+    return {**verif, "filas": filas, "por_celda": por_celda}
 
 # A.6c Archivo de autoevaluación (formato distinto: «A-B Datos» + «Datos de métricas») ------------
 def a_numero(v):
@@ -632,8 +651,12 @@ def leer_autoevaluacion(contenido):
         ab = muestra_ab(ws_ab)
     except Exception:
         ab = None
+    try:                                                         # textos y prioridades pendientes (A.6e)
+        textos = textos_autoevaluacion(wb)
+    except Exception:
+        textos = None
     return {"nombre": nombre, "codigo": codigo, "indicadores": indicadores, "muestra_ab": ab,
-            "hoja_metricas": ws_m.title, "metricas": metricas, "perfil": perfil,
+            "hoja_metricas": ws_m.title, "metricas": metricas, "perfil": perfil, "textos": textos,
             "huella": hashlib.sha256(contenido).hexdigest()[:16]}
 
 def concordancia_autoevaluacion(libro, auto):
@@ -890,6 +913,78 @@ def perfil_de_libro(wb):
             "F": perfil_analisis(hojas["F"]) if hojas["F"] else {},
             "F2": perfil_buenas_practicas(hojas["F"]) if hojas["F"] else {}}
 
+# A.6e Textos y prioridades que el equipo directivo debe completar (pestaña «Revisión del CE») ------------
+# C Matriz: en las subcategorías con Nivel del CE (automático) 1 o 2 son OBLIGATORIAS la «Evidencia y razón del nivel»
+#   (texto) y la «Prioridad en el plan» (Sí o No); en el nivel 3 y 4 son opcionales; N/A o sin nivel: no aplica.
+# F.1 Brechas priorizadas (nivel 1 y luego 2): en cada brecha, «Causa principal identificada» y «Posibles acciones».
+# F.2 Buenas prácticas (nivel 4): en cada fila, «Práctica que explica el resultado» y «Cómo se sostiene sin
+#   acompañamiento» (cada texto ocupa dos columnas combinadas: E:F y G:H; se leen ambas).
+# Cada tabla: {"hoja", "fila_enc", "letras": {clave: letra}, "encabezados": {clave: texto},
+#   "filas": [{"fila", "valores": {clave: texto}, "nivel", "obligatorio", "faltas": [claves vacías obligatorias]}]}
+def encabezado_desde(ws, claves, desde=1, hasta=12):
+    """(fila, {clave: columna}) de la primera fila entre «desde» y «hasta» que tiene todas las claves (inicio del texto)."""
+    for r in range(desde, min(hasta, ws.max_row) + 1):
+        textos = {c.column: quitar_acentos(c.value).strip() for c in ws[r] if isinstance(c.value, str)}
+        cols = {k: next((col for col, t in textos.items() if t.startswith(k)), None) for k in claves}
+        if all(cols.values()):
+            return r, cols
+    return None, {}
+
+def tabla_textos(ws, fila_enc, cols, requeridas, regla_nivel=None, combinadas=(), fin=None):
+    """Filas con código de subcategoría desde fila_enc+1 hasta «fin» (o hasta otra tabla «F.n»). regla_nivel(n) dice si
+    los campos requeridos son obligatorios en esa fila (None = siempre). Las claves de «combinadas» leen dos columnas."""
+    def texto(r, k):
+        c = cols[k]
+        partes = [ws.cell(r, c).value] + ([ws.cell(r, c + 1).value] if k in combinadas else [])
+        return " ".join(formatear(v) for v in partes if not vacio(v))
+    filas = []
+    for r in range(fila_enc + 1, (fin or ws.max_row) + 1):
+        a = ws.cell(r, 1).value
+        if isinstance(a, str) and re.match(r"\s*F\.\d", a):          # empieza otra tabla
+            break
+        valores = {k: texto(r, k) for k in cols}
+        if not CODIGO_SUBCATEGORIA.fullmatch(valores.get("codigo", "")):
+            continue
+        nivel = numero_o_texto(ws.cell(r, cols["nivel"]).value)
+        n = int(nivel) if es_numero(nivel) else None
+        obligatorio = regla_nivel(n) if regla_nivel else True
+        faltas = []
+        if obligatorio:
+            for k in requeridas:
+                if k == "prioridad":
+                    if quitar_acentos(valores[k]).strip() not in ("si", "no"):
+                        faltas.append(k)
+                elif contar_palabras(valores[k]) == 0:
+                    faltas.append(k)
+        filas.append({"fila": r, "valores": valores, "nivel": n if n is not None else (valores["nivel"] or None),
+                      "obligatorio": obligatorio, "faltas": faltas})
+    letras = {k: get_column_letter(c) + (f":{get_column_letter(c + 1)}" if k in combinadas else "")
+              for k, c in cols.items()}
+    return {"hoja": ws.title, "fila_enc": fila_enc, "letras": letras,
+            "encabezados": {k: formatear(ws.cell(fila_enc, c).value) for k, c in cols.items()}, "filas": filas}
+
+def textos_autoevaluacion(wb):
+    """{"C": tabla de la C Matriz, "F1": tabla F.1, "F2": tabla F.2} (None si la hoja o la tabla no está)."""
+    res = {"C": None, "F1": None, "F2": None}
+    ws_c = buscar_hoja_por_nombre(wb, "c matriz")
+    if ws_c:
+        fe, cols = encabezado_desde(ws_c, ["codigo", "subcategoria", "resultado", "nivel", "evidencia", "prioridad"])
+        if fe:
+            res["C"] = tabla_textos(ws_c, fe, cols, ["evidencia", "prioridad"], regla_nivel=lambda n: n in (1, 2))
+    ws_f = buscar_hoja_por_nombre(wb, "f analisis")
+    if ws_f:
+        fe, cols = encabezado_desde(ws_f, ["codigo", "subcategoria", "nivel", "resultado", "causa", "posibles"])
+        if fe:
+            res["F1"] = tabla_textos(ws_f, fe, cols, ["causa", "posibles"])
+        inicio = next((c.row for c in ws_f["A"] if isinstance(c.value, str) and re.match(r"\s*F\.2", c.value)), None)
+        if inicio:
+            fe, cols = encabezado_desde(ws_f, ["codigo", "subcategoria", "nivel", "practica", "como se sostiene"],
+                                        inicio, inicio + 6)
+            if fe:
+                res["F2"] = tabla_textos(ws_f, fe, cols, ["practica", "como se sostiene"],
+                                         combinadas=("practica", "como se sostiene"))
+    return res
+
 @st.cache_data(show_spinner=False, ttl=TTL_CACHE, max_entries=300)
 def perfil_de_archivo(contenido):
     """(código, nombre, perfil) de un archivo de autoevaluación; error si no tiene la hoja «A-B Datos»."""
@@ -1030,6 +1125,9 @@ def aplicar_estilos():
       .ab-muestra td.ab-correcta {{ background:#E2EFDA; outline:2px solid #375623; outline-offset:-2px; color:#375623; }}
       .ab-nota {{ display:block; font-size:0.7rem; font-weight:700; }}
       .ab-leyenda {{ font-size:0.75rem; color:{c['texto_suave']}; margin-top:4px; }}
+      .ab-muestra td.ab-enc {{ background:#EEF3F9; color:{c['primario']}; font-weight:700; white-space:normal; }}
+      .ab-muestra td.ab-opcional {{ background:#F2F4F7; color:{c['texto_suave']}; font-style:italic; }}
+      .ab-cuadro.ab-opcional {{ background:#F2F4F7; border:2px solid #C9D3DF; }}
       .ab-cuadro {{ display:inline-block; width:11px; height:11px; border-radius:2px; margin:0 3px -1px 8px; }}
       .ab-cuadro.ab-vacia, .ab-cuadro.ab-diferente {{ background:#FDECEC; border:2px solid #B42318; }}
       .ab-cuadro.ab-correcta {{ background:#E2EFDA; border:2px solid #375623; }}
@@ -1574,6 +1672,107 @@ def mostrar_ab_inconsistente(libro, auto, nombre_archivo):
         f"Centro Escolar</b> (pulse la «x» del archivo actual y suba el corregido); luego pulse «Continuar».</li></ul>"
         f"</div>", unsafe_allow_html=True)
 
+# Imagen tipo Excel de los textos y prioridades pendientes de la autoevaluación (ver A.6e) ---------------------------
+# {clave de tabla: (título, columnas que se muestran, {campo obligatorio: nota si falta}, regla en texto)}
+SECCIONES_TEXTOS = {
+    "C": ("Hoja «C Matriz» · C. Matriz de valoración por subcategoría",
+          ["codigo", "subcategoria", "resultado", "nivel", "evidencia", "prioridad"],
+          {"evidencia": "falta texto", "prioridad": "falta Sí o No"},
+          "En las subcategorías con Nivel del CE 1 o 2 es obligatorio escribir la «Evidencia y razón del nivel» y elegir "
+          "«Sí» o «No» en «Prioridad en el plan». En los niveles 3 y 4 es opcional."),
+    "F1": ("Hoja «F Análisis» · F.1 Brechas priorizadas (nivel 1 y luego nivel 2)",
+           ["codigo", "subcategoria", "nivel", "resultado", "causa", "posibles"],
+           {"causa": "falta texto", "posibles": "falta texto"},
+           "Estas brechas pasan a la matriz del plan de mejora: en cada una se debe escribir la «Causa principal "
+           "identificada» y las «Posibles acciones»."),
+    "F2": ("Hoja «F Análisis» · F.2 Buenas prácticas para documentar y transferir (nivel 4)",
+           ["codigo", "subcategoria", "nivel", "practica", "como se sostiene"],
+           {"practica": "falta texto", "como se sostiene": "falta texto"},
+           "En cada buena práctica se debe escribir la «Práctica que explica el resultado» y «Cómo se sostiene sin "
+           "acompañamiento»."),
+}
+
+def valor_textos(clave, v):
+    """Texto de una celda para la imagen: resultado como %, textos largos recortados."""
+    if clave == "resultado":
+        n = a_numero(v)
+        return formatear(round(n * 100, 1)) + " %" if es_numero(n) else v
+    return recortar(v, 42 if clave == "subcategoria" else 60)
+
+def html_tabla_textos(tabla, columnas, requeridas, filas):
+    """Tabla tipo Excel: letras de columna, fila de encabezado del archivo y las filas elegidas; las celdas obligatorias
+    vacías en rojo («⚠️ falta…»), las obligatorias escritas en verde y las opcionales vacías en gris («opcional»)."""
+    letras = tabla["letras"]
+    cab = "".join(f"<th>{esc(letras[k])}</th>" for k in columnas)
+    enc = "".join(f"<td class='ab-enc' title='{esc(tabla['encabezados'][k])}'>{esc(recortar(tabla['encabezados'][k], 45))}</td>"
+                  for k in columnas)
+    cuerpo = f"<tr><th>{tabla['fila_enc']}</th>{enc}</tr>"
+    for f in filas:
+        tds = ""
+        for k in columnas:
+            texto = esc(valor_textos(k, f["valores"][k]))
+            if k in requeridas and k in f["faltas"]:
+                tds += (f"<td class='ab-vacia'>{texto or '&nbsp;'}<span class='ab-nota'>⚠️ {requeridas[k]}</span></td>")
+            elif k in requeridas and f["obligatorio"]:
+                tds += f"<td class='ab-correcta'>{texto}</td>"
+            elif k in requeridas and not texto:
+                nota = "opcional" if f["nivel"] in (3, 4) else "no aplica"
+                tds += f"<td class='ab-opcional'><span class='ab-nota'>{nota}</span></td>"
+            else:
+                tds += f"<td>{texto}</td>"
+        cuerpo += f"<tr><th>{f['fila']}</th>{tds}</tr>"
+    return (f"<div class='muestra-cont'><table class='muestra ab-muestra'><thead><tr><th></th>{cab}</tr></thead>"
+            f"<tbody>{cuerpo}</tbody></table></div>")
+
+def mostrar_textos_pendientes(auto, nombre_archivo):
+    """Revisión del CE: muestra, como imagen tipo Excel, dónde faltan textos o la prioridad (Sí/No) en la C Matriz
+    (niveles 1 y 2), F.1 Brechas priorizadas y F.2 Buenas prácticas de la autoevaluación, con la indicación para el
+    líder de calidad. Por defecto solo las filas con faltantes; con el interruptor, la tabla completa."""
+    textos = (auto or {}).get("textos")
+    if not textos:
+        return
+    pendientes = {k: [f for f in (t or {}).get("filas", []) if f["faltas"]] for k, t in textos.items()}
+    n_celdas = sum(len(f["faltas"]) for filas in pendientes.values() for f in filas)
+    titulo = ("📝 Textos y prioridades de la autoevaluación (C Matriz y F Análisis): "
+              + (f"⚠️ {n_celdas} celda{'s' if n_celdas != 1 else ''} sin completar" if n_celdas else "✅ completos"))
+    with st.expander(titulo, expanded=bool(n_celdas)):
+        st.caption(f"Archivo: {nombre_archivo or 'autoevaluación'}. Se revisa que el equipo directivo haya escrito los "
+                   "textos y elegido la prioridad donde el instrumento lo exige. No se revisa si el contenido es adecuado.")
+        completo = st.toggle("Mostrar las tablas completas (no solo las filas con faltantes)", key="w_textos_completo")
+        for clave, (titulo_t, columnas, requeridas, regla) in SECCIONES_TEXTOS.items():
+            tabla = textos.get(clave)
+            st.markdown(f"<div class='ab-titulo'>📄 {esc(titulo_t)}</div>", unsafe_allow_html=True)
+            st.caption(regla)
+            if not tabla:
+                st.caption("No se encontró esta tabla en el archivo de autoevaluación.")
+                continue
+            if not tabla["filas"]:
+                st.caption("La tabla no tiene filas: no hay subcategorías en "
+                           + ("nivel 1 o 2." if clave == "F1" else "nivel 4." if clave == "F2" else "la matriz."))
+                continue
+            faltan = pendientes[clave]
+            if not faltan:
+                st.markdown("<div class='veredicto bien'>✅ Completo: no faltan textos ni prioridades en esta tabla."
+                            "</div>", unsafe_allow_html=True)
+                if not completo:
+                    continue
+            filas = tabla["filas"] if completo else faltan
+            st.markdown(html_tabla_textos(tabla, columnas, requeridas, filas), unsafe_allow_html=True)
+            if faltan:
+                lineas = []
+                for f in faltan:
+                    que = " y ".join(
+                        f"{'elegir «Sí» o «No» en' if k == 'prioridad' else 'escribir'} «{tabla['encabezados'][k]}» "
+                        f"(celda {tabla['letras'][k].split(':')[0]}{f['fila']})" for k in f["faltas"])
+                    lineas.append(f"<li><b style='display:inline'>Fila {f['fila']} · {esc(f['valores']['codigo'])}"
+                                  f" (nivel {esc(f['nivel'])}):</b> {esc(que)}.</li>")
+                st.markdown(f"<div class='veredicto mal'>👉 <b style='display:inline'>Indicación para el líder de calidad:"
+                            f"</b> pida al equipo directivo completar en la hoja «{esc(tabla['hoja'])}»:"
+                            f"<ul>{''.join(lineas)}</ul></div>", unsafe_allow_html=True)
+        st.markdown("<div class='ab-leyenda'><span class='ab-cuadro ab-vacia'></span>falta (obligatorio) "
+                    "<span class='ab-cuadro ab-correcta'></span>completo <span class='ab-cuadro ab-opcional'></span>"
+                    "opcional o no aplica</div>", unsafe_allow_html=True)
+
 def _sincronizar(origen, destino):
     st.session_state[destino] = st.session_state[origen]
 
@@ -1643,6 +1842,10 @@ def marca_verificacion(verif, hoja, celda):
         return f"<div class='verif dif'>✖ consolidado: {esc(texto_con)}</div>"
     if estado == "director":
         return "<div class='verif nd'>dato del Director: no se compara con el consolidado</div>"
+    if estado == "falta_con":
+        return "<div class='verif ok'>✔ falta en el consolidado, pero coincide con la autoevaluación</div>"
+    if estado == "vacio_con":
+        return "<div class='verif dif'>✖ consolidado: sin dato</div>"
     return f"<div class='verif nd'>consolidado: {esc(texto_con)}</div>"
 
 def mostrar_datos_interes(hoja, verif=None):
@@ -1740,9 +1943,10 @@ def preparar_verificacion(verif, nombre_hoja, comparacion=None):
             if celda:
                 por_celda_auto[celda] = (va, ea, datos_auto["conf"])
     ok_c = sum(1 for f in filas if f[5] == "ok")
-    dif_c = sum(1 for f in filas if f[5] == "dif")
+    dif_c = sum(1 for f in filas if f[5] in ("dif", "vacio_con"))
     dir_c = sum(1 for f in filas if f[5] == "director")
-    nd_c = len(filas) - ok_c - dif_c - dir_c
+    falta_c = sum(1 for f in filas if f[5] == "falta_con")     # falta en el consolidado, pero concuerda (no es error)
+    nd_c = len(filas) - ok_c - dif_c - dir_c - falta_c
     con_auto = [por_celda_auto[f[2]] for f in filas if f[2] in por_celda_auto]
     ok_a = sum(1 for _, e, _ in con_auto if ESTADOS_AUTO[e][1] == "ok")
     dif_a = sum(1 for _, e, _ in con_auto if ESTADOS_AUTO[e][1] == "dif")
@@ -1754,7 +1958,9 @@ def preparar_verificacion(verif, nombre_hoja, comparacion=None):
     else:
         etiqueta = (f"{'⚠️' if dif_c or nd_c or dif_a else '✅'} Verificación con el consolidado: "
                     f"{ok_c} de {len(filas)} datos coinciden con el consolidado"
-                    + (f" · {nd_c} no encontrado{'s' if nd_c > 1 else ''}" if nd_c else ""))
+                    + (f" · {nd_c} no encontrado{'s' if nd_c > 1 else ''}" if nd_c else "")
+                    + (f" · {falta_c} falta{'n' if falta_c > 1 else ''} en el consolidado, pero coincide"
+                       f"{'n' if falta_c > 1 else ''} con Indicadores y la autoevaluación" if falta_c else ""))
     if con_auto:
         etiqueta += f" · {ok_a} de {len(con_auto)} con la autoevaluación"
     elif comparacion is None:
@@ -1768,8 +1974,14 @@ def preparar_verificacion(verif, nombre_hoja, comparacion=None):
         else:
             e_auto, clase_a, texto_a = None, "v-nd", "—"
         celda_auto = f"<td class='{clase_a}'>{esc(texto_a)}</td>"
-        clase_c = {"ok": "v-ok", "dif": "v-dif"}.get(e, "v-nd")
+        clase_c = {"ok": "v-ok", "dif": "v-dif", "vacio_con": "v-dif"}.get(e, "v-nd")
         problemas = []
+        if e == "falta_con":                             # falta en el consolidado, pero Indicadores = autoevaluación
+            estado = "✅ Coincide con la autoevaluación (falta en el consolidado)"
+            cuerpo += (f"<tr><td>{esc(t)}</td><td>{esc(c)}</td><td><b>{esc(va)}</b></td>{celda_auto}"
+                       f"<td class='v-nd'>{esc(vc)}</td><td>{estado}</td></tr>")
+            filas_tabla.append((t, c, va, (texto_a, clase_a), (vc, "v-nd"), estado))
+            continue
         if e == "director":
             estado = ("⚠️ Vacío en la autoevaluación" if e_auto and ESTADOS_AUTO[e_auto][1] == "dif"
                       else "✅ Válido: dato del Director (no se compara)")
@@ -1779,7 +1991,7 @@ def preparar_verificacion(verif, nombre_hoja, comparacion=None):
             continue
         if e == "dif":
             problemas.append("consolidado")
-        elif e == "no_encontrado":
+        elif e in ("no_encontrado", "vacio_con"):
             problemas.append("no está en el consolidado")
         if e_auto and ESTADOS_AUTO[e_auto][1] == "dif":
             problemas.append("autoevaluación")
@@ -1855,23 +2067,26 @@ def verificacion_resumen(verif, nombre_hoja, comparacion=None):
             else:
                 resultado = "✅ Válido: dato proporcionado por el Director (no se compara)"
                 clase_a = "v-ok" if fa else clase_a
+        elif e == "falta_con":                           # falta en el consolidado, pero Indicadores = autoevaluación
+            resultado = "✅ Correcto: coincide con Indicadores (el dato falta en el Consolidado; no es inconsistencia)"
         elif e == "dif":                                 # Indicadores y Consolidado no coinciden entre sí
             resultado = "⚠️ Indicadores y Consolidado no coinciden: confirme cuál es el dato correcto"
             debe, clase_debe = f"Revisar: Indicadores {va} · Consolidado {vc}", "v-dif"
             revisar.append(f"«{fa[0] if fa else t}»: Indicadores {va} · Consolidado {vc} · "
                            f"autoevaluación {texto_a}.")
         elif auto_mal:
-            fuente = "Indicadores y Consolidado" if e == "ok" else "Indicadores (el CE no está en el consolidado)"
+            fuente = ("Indicadores y Consolidado" if e == "ok" else "Indicadores (el Consolidado no tiene el dato)"
+                      if e == "vacio_con" else "Indicadores (el CE no está en el consolidado)")
             resultado = f"❌ Dato erróneo en la autoevaluación: no coincide con {fuente}"
             debe, clase_debe = correcto, "v-correcto"
             corregir.append((fa[0], texto_a, correcto))
-        elif e == "no_encontrado":
+        elif e in ("no_encontrado", "vacio_con"):
             resultado = "— No está en el consolidado"
         elif fa and ea == "ok":
             resultado = "✅ Correcto: coincide con Indicadores y Consolidado"
         else:
             resultado = "✅ Indicadores y Consolidado coinciden (sin dato en la autoevaluación)"
-        clase_c = {"ok": "v-ok", "dif": "v-dif"}.get(e, "v-nd")
+        clase_c = {"ok": "v-ok", "dif": "v-dif", "vacio_con": "v-dif"}.get(e, "v-nd")
         clase_r = "v-dif" if resultado[0] in "❌⚠" else ""
         filas_t.append([(t, ""), (c, ""), (va, "ref"), (vc, clase_c), (texto_a, clase_a), (debe, clase_debe),
                         (resultado, clase_r)])
@@ -2020,6 +2235,9 @@ def concordancia_por_hoja(libro, verif, comparacion):
             lista.append(f"{t} (celda {celda}): Indicadores {va} · Consolidado {vc}")
         elif e == "no_encontrado":
             lista.append(f"{t} (celda {celda}): {vc} en el consolidado")
+        elif e == "vacio_con":
+            lista.append(f"{t} (celda {celda}): Indicadores {va} · sin dato en el consolidado")
+        # «falta_con» (falta en el consolidado, pero Indicadores concuerda con la autoevaluación): no es inconsistencia
     for cod, datos in (comparacion or {}).items():
         if not datos["hoja"]:
             continue
@@ -2096,7 +2314,7 @@ def ubicaciones_hoja(libro, nombre_hoja, verif, comparacion, consolidado, auto):
     for h, t, c, va, vc, e in (verif or {}).get("filas", []):
         if h == nombre_hoja:
             titulos[c], est_con[c], val_con[c] = t, e, vc
-            if e in ("dif", "no_encontrado"):
+            if e in ("dif", "no_encontrado", "vacio_con"):
                 orden.append(c)
     datos_auto = (comparacion or {}).get(cod)
     if not datos_auto or datos_auto["hoja"] != nombre_hoja:
@@ -3317,7 +3535,9 @@ registró. Si un CE no aparece aquí es porque nadie pulsó ese botón para él.
 **¿Cuándo un indicador queda «Correcto» o «Inconsistente»?** Para cada indicador se comparan sus datos de interés:
 - lo que el equipo directivo escribió en la hoja «Datos de métricas» de la autoevaluación contra el archivo de
   **Indicadores** del CE y contra el **Consolidado**;
-- el archivo de Indicadores contra el Consolidado (si el CE no aparece en el consolidado, también cuenta como inconsistencia).
+- el archivo de Indicadores contra el Consolidado. Si el dato **falta en el Consolidado** (el CE no aparece o la celda
+  está vacía) pero existe en Indicadores y **coincide con lo escrito en la autoevaluación**, no cuenta como
+  inconsistencia; si no coincide, o la autoevaluación no trae ese dato, sí cuenta.
 
 Basta un dato distinto para que el indicador quede **Inconsistente**; si todos coinciden queda **Correcto**. Diferencias que
 **no** cuentan como error: porcentajes que difieren hasta 0.05 puntos por el redondeo de la autoevaluación; en C5.4, horas
@@ -6118,10 +6338,13 @@ def main():
         if codigo_ok:                       # perfil de llenado para el análisis de Supervisión (B.7b)
             guardar_perfil_una_vez(auto, nombre_auto)
     aviso = st.empty()                      # recordatorio de registrar la revisión (lo llena panel_registro)
+    if auto and codigo_ok:                  # C Matriz (niveles 1 y 2), F.1 y F.2: textos y prioridades sin completar
+        mostrar_textos_pendientes(auto, nombre_auto)
     def comparar():                         # None = no hay autoevaluación del mismo CE
         return (comparar_autoevaluacion(libro, auto, consolidado, st.session_state.get("_resultado_horarios"))
                 if auto and codigo_ok else None)
     comparacion = comparar()
+    verif = ajustar_falta_consolidado(verif, comparacion)   # falta en el consolidado pero concuerda: no es inconsistencia
     estado = concordancia_por_hoja(libro, verif, comparacion) if (verif or (auto and codigo_ok)) else {}
     hay_dialogo = False
     if estado:                              # resumen: se abre solo al obtener los resultados y con un botón
