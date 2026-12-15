@@ -1563,6 +1563,75 @@ def avatar_registro_flotante(tipo):
                 f"flecha de arriba a la izquierda). Así supervisión verá el resultado de la revisión {esc(t)}.</div></div>",
                 unsafe_allow_html=True)
 
+# Segundo avatar (femenino), arriba a la derecha: recuerda a los líderes de calidad completar el registro de seguimiento
+# después de la visita de campo. El globo se ve SEGUNDOS_SEGUIMIENTO segundos y se oculta; al pulsar la imagen del avatar
+# vuelve a aparecer (otros SEGUNDOS_SEGUIMIENTO segundos). Se dibuja con JavaScript en la página (components.html), porque
+# st.markdown no ejecuta scripts; se crea una sola vez por carga de la página, así que no reaparece en cada clic de la app.
+URL_SEGUIMIENTO = "https://docs.google.com/spreadsheets/d/1JkWmNirKcW9V4fx9ZBsASQ3QVG9wjNcy/edit?gid=304193138#gid=304193138"
+SEGUNDOS_SEGUIMIENTO = 10
+AVATAR_LIDER_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+<circle cx="60" cy="60" r="58" fill="#FCE4EC"/>
+<path d="M30 54c-2-22 12-36 30-36s32 14 30 36c1 18-2 30-8 38H38c-6-8-9-20-8-38z" fill="#5A3A29"/>
+<path d="M22 112c4-22 20-32 38-32s34 10 38 32z" fill="#8E3B6B"/>
+<path d="M48 80q12 12 24 0" fill="none" stroke="#FFFFFF" stroke-width="3"/>
+<rect x="53" y="66" width="14" height="16" rx="5" fill="#E8B48A"/>
+<circle cx="60" cy="50" r="23" fill="#F3C9A1"/>
+<path d="M37 48c0-17 10-27 23-27s24 10 24 27c-6-10-14-15-24-15-7 0-14 3-18 8-2 2-4 5-5 7z" fill="#5A3A29"/>
+<circle cx="37" cy="56" r="2.6" fill="#F2B84B"/><circle cx="83" cy="56" r="2.6" fill="#F2B84B"/>
+<path d="M46 45q5-3 10 0M64 45q5-3 10 0" fill="none" stroke="#3B2618" stroke-width="1.8" stroke-linecap="round"/>
+<circle cx="51" cy="51" r="2.6" fill="#1E2A38"/><circle cx="69" cy="51" r="2.6" fill="#1E2A38"/>
+<path d="M52 61q8 6 16 0" fill="none" stroke="#C0392B" stroke-width="2.6" stroke-linecap="round"/>
+<circle cx="45" cy="58" r="3.5" fill="#F2A08A" opacity=".6"/><circle cx="75" cy="58" r="3.5" fill="#F2A08A" opacity=".6"/>
+<rect x="76" y="86" width="22" height="26" rx="3" fill="#FFFFFF" stroke="#F2B84B" stroke-width="2.5"/>
+<path d="M80 94h14M80 100h14M80 106h9" stroke="#5B6B7C" stroke-width="2"/>
+</svg>"""
+
+CSS_AVATAR_SEGUIMIENTO = """
+#aviso-seguimiento{position:fixed;top:64px;right:18px;z-index:999991;display:flex;align-items:flex-start;gap:8px;
+ max-width:min(360px, calc(100vw - 16px));font-family:"Source Sans Pro",sans-serif;pointer-events:none;}
+#aviso-seguimiento img{width:76px;height:76px;flex:0 0 76px;order:2;cursor:pointer;pointer-events:auto;
+ filter:drop-shadow(0 3px 6px rgba(0,0,0,.25));animation:seg-saludo 2.4s ease-in-out infinite;}
+#aviso-seguimiento .globo{position:relative;order:1;flex:1 1 auto;min-width:0;background:#FDF0F6;color:#1E2A38;border:2px solid #C2185B;
+ border-radius:12px;padding:9px 12px;font-size:14px;line-height:1.4;box-shadow:0 4px 14px rgba(0,0,0,.18);margin-top:8px;
+ pointer-events:auto;transition:opacity .5s ease, transform .5s ease, visibility .5s;}
+#aviso-seguimiento .globo::after{content:"";position:absolute;right:-11px;top:22px;border:9px solid transparent;
+ border-left-color:#C2185B;border-right:0;}
+#aviso-seguimiento .globo b{color:#8E3B6B;}
+#aviso-seguimiento .globo a{display:inline-block;margin-top:6px;background:#C2185B;color:#fff !important;
+ text-decoration:none;font-weight:700;padding:5px 10px;border-radius:6px;}
+#aviso-seguimiento .globo a:hover{background:#8E1046;}
+#aviso-seguimiento .globo .nota{display:block;margin-top:5px;font-size:11.5px;color:#5B6B7C;font-style:italic;}
+#aviso-seguimiento.oculto .globo{opacity:0;visibility:hidden;transform:translateX(24px);}
+@keyframes seg-saludo{0%,100%{transform:translateY(0);}50%{transform:translateY(-6px);}}
+@media (max-width:768px){#aviso-seguimiento{top:58px;right:8px;max-width:min(270px, calc(100vw - 16px));}
+ #aviso-seguimiento img{width:54px;height:54px;flex-basis:54px;}
+ #aviso-seguimiento .globo{font-size:12.5px;padding:7px 9px;}}
+"""
+
+def avatar_seguimiento():
+    """Avatar femenino arriba a la derecha con el recordatorio del registro de seguimiento de la visita de campo."""
+    import streamlit.components.v1 as components
+    img = "data:image/svg+xml;base64," + base64.b64encode(AVATAR_LIDER_SVG.encode("utf-8")).decode("ascii")
+    contenido = (f"<img src='{img}' alt='Asistente' title='Pulse para ver el recordatorio del registro de seguimiento'>"
+                 "<div class='globo'><b>¡Hola, líder de calidad! 📋</b><br>Después de cada <b>visita de campo</b>, "
+                 "complete el <b>registro de seguimiento</b>.<br>"
+                 f"<a href='{esc(URL_SEGUIMIENTO)}' target='_blank' rel='noopener noreferrer'>Abrir el registro de "
+                 "seguimiento ↗</a><span class='nota'>Este mensaje se oculta en unos segundos; pulse mi imagen para "
+                 "verlo otra vez.</span></div>")
+    with st.sidebar:
+        components.html("""<script>(function(){try{
+ const d=window.parent.document;
+ if(d.getElementById('aviso-seguimiento')) return;
+ const est=d.createElement('style'); est.textContent=%s; d.head.appendChild(est);
+ const el=d.createElement('div'); el.id='aviso-seguimiento'; el.innerHTML=%s; d.body.appendChild(el);
+ let t=null;
+ const ocultar=()=>{clearTimeout(t); el.classList.add('oculto');};
+ const mostrar=()=>{el.classList.remove('oculto'); clearTimeout(t); t=setTimeout(ocultar,%d);};
+ el.querySelector('img').addEventListener('click',()=>{el.classList.contains('oculto')?mostrar():ocultar();});
+ mostrar();
+}catch(err){}})();</script>""" % (json.dumps(CSS_AVATAR_SEGUIMIENTO), json.dumps(contenido),
+                                  SEGUNDOS_SEGUIMIENTO * 1000), height=0)
+
 def pedir_archivos():
     """Pantalla del paso 3. Devuelve (libro, autoevaluación, nombre, tipo) al pulsar «Continuar» con los dos
     archivos válidos, del mismo CE y con el tipo de revisión elegido; si no, None (los errores se muestran en pantalla)."""
@@ -6415,6 +6484,7 @@ def main():
         return
     if not pedir_contrasena():              # paso 2: contraseña de acceso
         return
+    avatar_seguimiento()                    # avatar arriba a la derecha: registro de seguimiento de la visita de campo
     if es_supervisor():                     # pestaña extra solo para los correos de supervisión
         seccion = st.sidebar.radio("Sección", ["📄 Revisión del CE", "📊 Supervisión"], key="seccion")
         if seccion == "📊 Supervisión":
