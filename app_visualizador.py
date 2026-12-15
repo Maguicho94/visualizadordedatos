@@ -429,7 +429,7 @@ def cargar_libro(contenido, nombre_archivo):
             hojas[ws.title] = hoja
     desc = buscar_hoja_descripcion(hojas)
     return {"ruta": nombre_archivo, "hojas": hojas, "centro": nombre_centro(hojas, desc),
-            "indicadores": leer_indicadores(desc)}
+            "indicadores": leer_indicadores(desc), "huella": hashlib.sha256(contenido).hexdigest()[:16]}
 
 # A.6b Verificación con el consolidado (todas las escuelas en un solo Excel) ---------
 # El archivo de cada CE es el consolidado filtrado: mismas hojas y columnas. En cada hoja se ubica
@@ -924,10 +924,15 @@ def descargar_de_drive(link):
     else:
         urls = [f"https://drive.usercontent.google.com/download?id={archivo_id}&export=download&confirm=t",
                 f"https://docs.google.com/spreadsheets/d/{archivo_id}/export?format=xlsx"]
-    for url in urls:
-        r = requests.get(url, timeout=60)
-        if r.ok and (r.content[:2] == b"PK" or es_cifrado(r.content)):   # .xlsx (ZIP, «PK») o consolidado cifrado
-            return r.content
+    for intento in range(3):                    # Drive a veces falla si varias personas descargan a la vez: se reintenta
+        for url in urls:
+            try:
+                r = requests.get(url, timeout=60)
+            except requests.RequestException:
+                continue
+            if r.ok and (r.content[:2] == b"PK" or es_cifrado(r.content)):   # .xlsx (ZIP, «PK») o consolidado cifrado
+                return r.content
+        time.sleep(1.5 * (intento + 1))
     raise ValueError("No se pudo descargar el archivo. Verifique que esté compartido como "
                      "'Cualquier persona con el enlace' y que sea un Excel (.xlsx) o una Hoja de cálculo de Google.")
 
@@ -1382,8 +1387,13 @@ def elegir_archivo():
     if st.session_state.get("libro"):
         libro, auto = st.session_state["libro"], st.session_state.get("auto")
         st.sidebar.header("Archivos cargados")
-        st.sidebar.caption(f"1. Indicadores: {libro['ruta']}")
-        st.sidebar.caption(f"2. Autoevaluación: {st.session_state.get('auto_nombre') or 'no cargada'}")
+        h_ind, h_auto = (libro.get("huella") or "")[:6], ((auto or {}).get("huella") or "")[:6]
+        st.sidebar.caption(f"1. Indicadores: {libro['ruta']}" + (f" · huella {h_ind}" if h_ind else ""))
+        st.sidebar.caption(f"2. Autoevaluación: {st.session_state.get('auto_nombre') or 'no cargada'}"
+                           + (f" · huella {h_auto}" if h_auto else ""),
+                           help="La huella identifica el CONTENIDO del archivo: si dos usuarios ven resultados distintos "
+                                "del mismo CE, compare las huellas. Huellas distintas = archivos distintos (otra versión), "
+                                "aunque el nombre del archivo sea el mismo.")
         st.sidebar.caption(f"3. Revisión: {st.session_state.get('tipo_revision') or '—'}")
         st.sidebar.button("Cambiar archivos", use_container_width=True, on_click=pedir_salida, args=("cambiar",))
         return libro, auto, st.session_state.get("auto_nombre", "")
@@ -1657,6 +1667,12 @@ def leer_secreto(clave):
     except Exception:
         return ""
 
+@st.cache_resource(show_spinner=False)
+def ultimo_consolidado():
+    """Última copia del consolidado que se leyó bien (compartida por todas las sesiones). Si Drive falla en un momento,
+    se usa esta copia para que ese usuario no vea resultados distintos (sin consolidado) a los de los demás."""
+    return {}
+
 def obtener_consolidado():
     """Consolidado desde Secrets (consolidado_drive = link de Drive, o consolidado_ruta = archivo local)
     o, si no está configurado, subido en la barra lateral. Devuelve {hoja: filas} o None."""
@@ -1666,8 +1682,17 @@ def obtener_consolidado():
         ruta = os.path.join(CARPETA, ruta)
     try:
         if link:
-            contenido = descargar_de_drive(link)
-            consolidado = leer_consolidado(contenido)
+            try:
+                contenido = descargar_de_drive(link)
+                consolidado = leer_consolidado(contenido)
+                ultimo_consolidado()["drive"] = (contenido, consolidado, time.time())
+            except Exception as e:
+                copia = ultimo_consolidado().get("drive")
+                if not copia:
+                    raise
+                contenido, consolidado, cuando = copia
+                st.sidebar.warning(f"No se pudo descargar el consolidado en este momento ({e}). Se usa la última copia "
+                                   f"leída hace {max(1, round((time.time() - cuando) / 60))} min.")
             if es_cifrado(contenido):
                 st.sidebar.caption("✔ Cargado desde Google Drive (cifrado; configurado en Secrets).")
             else:
@@ -1683,6 +1708,7 @@ def obtener_consolidado():
             return consolidado
     except Exception as e:
         st.sidebar.error(f"No se pudo leer el consolidado: {e}")
+        st.session_state["_consolidado_fallo"] = True
         return None
     subido = st.sidebar.file_uploader("Subir consolidado (.xlsx o .cifrado)", type=["xlsx", "cifrado"],
                                       key="consolidado_subido",
@@ -2497,8 +2523,9 @@ def dibujar_informe(libro, estado, verif, comparacion, consolidado=None, auto=No
     lz = LienzoInforme()
     lz.banda("Resumen de concordancia", "Instrumento de verificación del proceso de autoevaluación de los Centros Escolares")
     lz.texto(libro["centro"] or "Centro escolar sin identificar", 22, COLORES["primario"], True, despues=2)
-    lz.texto(f"Indicadores: {libro['ruta']}  ·  Autoevaluación: {st.session_state.get('auto_nombre') or 'no cargada'}"
-             f"  ·  Consolidado: {'cargado' if verif else 'no cargado'}", 16, COLORES["texto_suave"], despues=2)
+    lz.texto(f"Indicadores: {libro['ruta']} (huella {(libro.get('huella') or '—')[:6]})  ·  Autoevaluación: "
+             f"{st.session_state.get('auto_nombre') or 'no cargada'} (huella {((auto or {}).get('huella') or '—')[:6]})"
+             f"  ·  Consolidado: {'cargado' if verif else 'NO CARGADO'}", 16, COLORES["texto_suave"], despues=2)
     lz.texto(f"Generado el {dt.datetime.now().strftime('%d/%m/%Y %H:%M')}", 16, COLORES["texto_suave"], despues=14)
     lz.totales([("✔ Hojas correctas", len(correctas), "#E2EFDA", "#375623"),
                 ("✖ Hojas con inconsistencias", len(incorrectas), "#FDECEC", "#B42318"),
@@ -2923,7 +2950,9 @@ def leer_registro():
     filas = [[str(x) for x in f][:len(COLUMNAS_REGISTRO)] for f in valores[1:]]
     df = pd.DataFrame([f + [""] * (len(COLUMNAS_REGISTRO) - len(f)) for f in filas], columns=COLUMNAS_REGISTRO)
     df["n_inconsistencias"] = pd.to_numeric(df["n_inconsistencias"], errors="coerce").fillna(0).astype(int)
-    return df[df["codigo_ce"] != ""]
+    # Un doble clic en «Registrar revisión» en el mismo segundo repite el registro_id (p. ej. CE 11486: 60 filas en un
+    # registro de 20 indicadores): se deja una fila por registro e indicador.
+    return df[df["codigo_ce"] != ""].drop_duplicates(["registro_id", "hoja"], keep="last")
 
 def guardar_registro(filas):
     llamar_registro("agregar", filas=[[str(x) for x in f] for f in filas])
@@ -2968,6 +2997,10 @@ def panel_registro(libro, auto, estado, codigo_ok, aviso):
         return
     if not (auto and codigo_ok and estado):
         st.sidebar.caption("Cargue la autoevaluación del CE para poder registrar la revisión.")
+        return
+    if st.session_state.get("_consolidado_fallo"):
+        st.sidebar.warning("No se puede registrar: falta el consolidado (recargue la página en unos minutos). Sin él, el "
+                           "resultado sería distinto al de los demás usuarios.")
         return
     tipo = st.session_state.get("tipo_revision") or "Inicial"
     if st.sidebar.button(f"💾 Registrar revisión {tipo.lower()}", use_container_width=True):
@@ -4800,7 +4833,6 @@ COLORES_ESTADO_M = {"Con dato": "#2E75B6", "Sin registro": "#F4B183", "No dispon
                     "Sin elegir": "#B42318"}
 COLORES_PRIORIDAD = {"Sí": "#1F4E79", "No": "#9DC3E6", "Vacía": "#F1A9A0"}
 ARCHIVO_PROGRAMACION = os.path.join(CARPETA, "grupos_formacion.cifrado")   # cifrar_programacion.py
-COL_GRUPO = "Grupo de capacitación"                  # trío o cuarteto de líderes que capacitó al CE (p. ej. AC-01)
 
 # Análisis de la visita en campo: el mismo análisis, con las autoevaluaciones CORREGIDAS y las parejas de líderes que
 # visitaron a cada CE (página «Programación de Visitas…» o su versión cifrada «programacion_visitas.cifrado»).
@@ -4815,17 +4847,26 @@ ETAPAS = {
               "archivo": ARCHIVO_VISITAS, "html": "visita", "clave": "campo", "revision": "revisión corregida",
               "excel": "analisis_autoevaluacion_visita_campo"},
 }
-ETAPA = "inicial"                                    # análisis que se está dibujando (lo fija usar_etapa)
+# Análisis que se está dibujando (lo fija usar_etapa). Se guarda POR HILO y no en una variable global: Streamlit
+# atiende a cada usuario en su propio hilo, y con una global un supervisor que abre «visita en campo» le cambiaba la
+# etapa (nombres de columna y textos) a otro que en ese momento dibujaba la «etapa inicial».
+_ETAPA_HILO = threading.local()
+
+def etapa_actual():
+    return getattr(_ETAPA_HILO, "etapa", "inicial")
+
+def col_grupo():
+    """Nombre de la columna de grupo de la etapa actual: «Grupo de capacitación» o «Pareja de visita»."""
+    return ETAPAS[etapa_actual()]["col_grupo"]
 
 def usar_etapa(etapa):
-    """Fija el análisis que se va a dibujar: cambia el nombre de la columna de grupo (COL_GRUPO) y los textos que
-    dependen de la etapa (texto_etapa). Devuelve su configuración."""
-    global ETAPA, COL_GRUPO
-    ETAPA, COL_GRUPO = etapa, ETAPAS[etapa]["col_grupo"]
+    """Fija el análisis que se va a dibujar en esta sesión: cambia el nombre de la columna de grupo (col_grupo) y los
+    textos que dependen de la etapa (texto_etapa). Devuelve su configuración."""
+    _ETAPA_HILO.etapa = etapa
     return ETAPAS[etapa]
 
 def col_consistencia():
-    return f"Datos de métricas consistentes ({ETAPAS[ETAPA]['revision']}, %)"
+    return f"Datos de métricas consistentes ({ETAPAS[etapa_actual()]['revision']}, %)"
 
 # Textos del análisis inicial que cambian en el de la visita en campo (de lo más específico a lo más general). Los
 # espacios entre palabras también aceptan saltos de línea, porque los textos de EXPLICACIONES están partidos en líneas.
@@ -4897,7 +4938,7 @@ _PATRONES_CAMPO = [(re.compile(r"\s+".join(re.escape(w) for w in a.split())), b)
 
 def texto_etapa(texto):
     """El texto tal cual en el análisis inicial; en el de la visita en campo, con las SUSTITUCIONES_CAMPO."""
-    if ETAPA != "campo":
+    if etapa_actual() != "campo":
         return texto
     for patron, nuevo in _PATRONES_CAMPO:
         texto = patron.sub(lambda m: nuevo, texto)
@@ -5137,7 +5178,7 @@ def tablas_analisis(perfiles, programacion, consistencia):
     for cod in sorted(set(prog) | set(perfiles), key=lambda c: (len(c), c)):
         x, pf = prog.get(cod, {}), perfiles.get(cod)
         fila = {"Código CE": cod, "Centro escolar": x.get("centro") or (pf or {}).get("nombre", ""),
-                COL_GRUPO: x.get("grupo") or x.get("pareja", ""),
+                col_grupo(): x.get("grupo") or x.get("pareja", ""),
                 "Líderes de calidad": " / ".join(x.get("lideres", [])),
                 "Departamento": x.get("departamento", ""), "Distrito": x.get("distrito", ""),
                 "Origen del archivo": pf["origen"] if pf else "Sin archivo",
@@ -5190,7 +5231,7 @@ def tablas_analisis(perfiles, programacion, consistencia):
         fila["Nivel de llenado"] = nivel_llenado(fila["Índice de efectividad"])
         fila[col_consistencia()] = consistencia.get(cod)
         filas.append(fila)
-    columnas = (["Código CE", "Centro escolar", COL_GRUPO, "Líderes de calidad", "Departamento",
+    columnas = (["Código CE", "Centro escolar", col_grupo(), "Líderes de calidad", "Departamento",
                  "Distrito", "Origen del archivo", "Fecha", "Registrado por", "Archivo"] + list(COMPONENTES.values())
                 + ["Índice de efectividad", "Nivel de llenado", col_consistencia(),
                    "Integrantes del equipo", "Evidencias escritas (C)", "Palabras promedio por evidencia escrita",
@@ -5231,7 +5272,7 @@ def resumen_lideres(ce):
     filas = []
     for _, x in ce.iterrows():
         for lider in [l.strip() for l in str(x["Líderes de calidad"] or "").split("/") if l.strip()]:
-            filas.append({"Líder de calidad": lider, COL_GRUPO: x[COL_GRUPO], "Código CE": x["Código CE"],
+            filas.append({"Líder de calidad": lider, col_grupo(): x[col_grupo()], "Código CE": x["Código CE"],
                           "Índice": x["Índice de efectividad"],
                           **{k: x[k] for k in COMPONENTES.values()}})
     if not filas:
@@ -5239,7 +5280,7 @@ def resumen_lideres(ce):
     t = pd.DataFrame(filas)
     def agregar(g):
         con = g["Índice"].dropna()
-        return pd.Series({COL_GRUPO: " / ".join(sorted(set(g[COL_GRUPO]))), "CE asignados": len(g),
+        return pd.Series({col_grupo(): " / ".join(sorted(set(g[col_grupo()]))), "CE asignados": len(g),
                           "CE con archivo": len(con), "% de CE con archivo": round(100 * len(con) / len(g), 1),
                           "Índice promedio (CE con archivo)": round(con.mean(), 1) if len(con) else None,
                           "Índice promedio (asignados; sin archivo = 0)": round(g["Índice"].fillna(0).mean(), 1),
@@ -5298,7 +5339,7 @@ def resumen_subcategorias(m_l, c_l, f_l, f2_l, por_ind_consistencia):
     if len(por_ind_consistencia) and len(t):
         t = t.merge(por_ind_consistencia[["Subcategoría", "% de CE con datos consistentes"]], on="Subcategoría",
                     how="left").rename(columns={"% de CE con datos consistentes":
-                                                f"Métricas: % de CE consistentes ({ETAPAS[ETAPA]['revision']})"})
+                                                f"Métricas: % de CE consistentes ({ETAPAS[etapa_actual()]['revision']})"})
     return t
 
 def excel_analisis(hojas):
@@ -5337,17 +5378,17 @@ def cuadros_ce_por_categoria(c_l, ce, columna, categorias, orden_sub, clave, ext
     subcategoría y (2) qué CE son, con su grupo de capacitación y sus líderes de calidad. Los filtros cambian ambos."""
     if ayuda:
         explicacion(ayuda)
-    info = ce[["Código CE", COL_GRUPO, "Líderes de calidad"]].drop_duplicates("Código CE")
+    info = ce[["Código CE", col_grupo(), "Líderes de calidad"]].drop_duplicates("Código CE")
     t = c_l.merge(info, on="Código CE", how="left")
-    t = t[["Subcategoría", columna, *extra, "Código CE", "Centro escolar", COL_GRUPO, "Líderes de calidad"]]
-    t[[COL_GRUPO, "Líderes de calidad"]] = t[[COL_GRUPO, "Líderes de calidad"]].fillna("")
+    t = t[["Subcategoría", columna, *extra, "Código CE", "Centro escolar", col_grupo(), "Líderes de calidad"]]
+    t[[col_grupo(), "Líderes de calidad"]] = t[[col_grupo(), "Líderes de calidad"]].fillna("")
     presentes = [c for c in categorias if c in set(t[columna])] + sorted(set(t[columna]) - set(categorias))
     lideres = sorted({l.strip() for v in t["Líderes de calidad"] for l in v.split("/") if l.strip()})
     f = st.columns(4)
     sub = f[0].multiselect("Subcategoría", [s for s in orden_sub if s in set(t["Subcategoría"])],
                            placeholder="Todas", key=f"{clave}_sub")
     cat = f[1].multiselect(columna, presentes, placeholder="Todos", key=f"{clave}_cat")
-    gru = f[2].multiselect(COL_GRUPO, sorted(g for g in set(t[COL_GRUPO]) if g), placeholder="Todos",
+    gru = f[2].multiselect(col_grupo(), sorted(g for g in set(t[col_grupo()]) if g), placeholder="Todos",
                            key=f"{clave}_grupo")
     lid = f[3].multiselect("Líder de calidad", lideres, placeholder="Todos", key=f"{clave}_lider")
     if sub:
@@ -5355,7 +5396,7 @@ def cuadros_ce_por_categoria(c_l, ce, columna, categorias, orden_sub, clave, ext
     if cat:
         t = t[t[columna].isin(cat)]
     if gru:
-        t = t[t[COL_GRUPO].isin(gru)]
+        t = t[t[col_grupo()].isin(gru)]
     if lid:
         t = t[t["Líderes de calidad"].apply(lambda v: any(l in v for l in lid))]
     if t.empty:
@@ -5572,7 +5613,7 @@ def grafico_cuadrantes(alt, gi):
             fila, col = divmod(i, cols)
             diam = diam_max * math.sqrt(0.3 + 0.7 * r["Índice de efectividad"] / 100)
             puntos.append({"Código CE": r["Código CE"], "Centro escolar": r["Centro escolar"] or "",
-                           COL_GRUPO: r[COL_GRUPO] if isinstance(r[COL_GRUPO], str) else "",
+                           col_grupo(): r[col_grupo()] if isinstance(r[col_grupo()], str) else "",
                            "Líderes de calidad": r["Líderes de calidad"] if isinstance(r["Líderes de calidad"], str) else "",
                            "Índice de efectividad": r["Índice de efectividad"], "Nivel de llenado": nivel, "area": diam ** 2,
                            "Etiqueta": f"{r['Índice de efectividad']:.0f}" if diam >= 24 else "",
@@ -5593,7 +5634,7 @@ def grafico_cuadrantes(alt, gi):
             size=alt.Size("area:Q", legend=None, scale=None),
             color=alt.Color("Nivel de llenado:N", legend=None,
                             scale=alt.Scale(domain=niveles, range=[NIVELES_LLENADO[n] for n in niveles])),
-            tooltip=["Código CE:N", "Centro escolar:N", f"{COL_GRUPO}:N", "Líderes de calidad:N",
+            tooltip=["Código CE:N", "Centro escolar:N", f"{col_grupo()}:N", "Líderes de calidad:N",
                      alt.Tooltip("Índice de efectividad:Q", format=".1f"), "Nivel de llenado:N"])
         capas.append(burbujas)
         if d["Etiqueta"].ne("").any():               # burbujas grandes: el índice se lee dentro
@@ -5682,14 +5723,14 @@ def mostrar_analisis_exhaustivo(etapa="inicial"):
 
     # Filtros --------------------------------------------------------------------------------------------
     f1, f2 = st.columns(2)
-    grupos_todos = sorted(p for p in ce[COL_GRUPO].dropna().unique() if p)
-    nombres_grupo = ce.dropna(subset=[COL_GRUPO]).groupby(COL_GRUPO)["Líderes de calidad"].first().to_dict()
-    grupo = f1.multiselect(COL_GRUPO, grupos_todos, placeholder=T("Todos los grupos"), key=f"{conf['clave']}_grupos",
+    grupos_todos = sorted(p for p in ce[col_grupo()].dropna().unique() if p)
+    nombres_grupo = ce.dropna(subset=[col_grupo()]).groupby(col_grupo())["Líderes de calidad"].first().to_dict()
+    grupo = f1.multiselect(col_grupo(), grupos_todos, placeholder=T("Todos los grupos"), key=f"{conf['clave']}_grupos",
                            format_func=lambda p: f"{p} — {nombres_grupo.get(p, '')}")
     lideres_todos = sorted({l.strip() for v in ce["Líderes de calidad"].dropna() for l in str(v).split("/") if l.strip()})
     lider = f2.multiselect("Líder de calidad", lideres_todos, placeholder="Todos los líderes", key=f"{conf['clave']}_lideres")
     if grupo:
-        ce = ce[ce[COL_GRUPO].isin(grupo)]
+        ce = ce[ce[col_grupo()].isin(grupo)]
     if lider:
         ce = ce[ce["Líderes de calidad"].fillna("").apply(lambda v: any(l in v for l in lider))]
     codigos = set(ce["Código CE"])
@@ -5783,7 +5824,7 @@ def mostrar_analisis_exhaustivo(etapa="inicial"):
         barras = alt.Chart(lid).mark_bar(color="#9DC3E6").encode(
             y=alt.Y("Líder:N", sort=orden_l, title=None, axis=alt.Axis(labelLimit=320)),
             x=alt.X("Índice promedio (CE con archivo):Q", title="Índice de efectividad", scale=alt.Scale(domain=[0, 100])),
-            tooltip=["Líder de calidad", COL_GRUPO, "CE asignados", "CE con archivo",
+            tooltip=["Líder de calidad", col_grupo(), "CE asignados", "CE con archivo",
                      "Índice promedio (CE con archivo)", "Índice promedio (asignados; sin archivo = 0)"])
         puntos = alt.Chart(detalle_lider.dropna(subset=["Índice"]).assign(
             Líder=lambda t: t["Líder de calidad"].map(rotulo))).mark_circle(size=40, color="#1F4E79").encode(
@@ -5797,7 +5838,7 @@ def mostrar_analisis_exhaustivo(etapa="inicial"):
             "Índice promedio (CE con archivo)": barra("Índice promedio (CE con archivo)", min_value=0, max_value=100,
                                                       format="%.1f"),
             "% de CE con archivo": barra("% de CE con archivo", min_value=0, max_value=100, format="%.0f")})
-        grupos = (ce[ce[COL_GRUPO].fillna("") != ""].groupby(COL_GRUPO)
+        grupos = (ce[ce[col_grupo()].fillna("") != ""].groupby(col_grupo())
                    .agg(**{"Líderes de calidad": ("Líderes de calidad", lambda s: " · ".join(sorted(set(s)))),
                            "CE asignados": ("Código CE", "count"), "CE con archivo": ("Índice de efectividad", "count"),
                            "Índice promedio (CE con archivo)": ("Índice de efectividad", "mean")})
@@ -6062,7 +6103,13 @@ def main():
         return
     if libro["centro"]:
         st.markdown(f"<div class='centro'>{esc(libro['centro'])}</div>", unsafe_allow_html=True)
+    st.session_state.pop("_consolidado_fallo", None)
     consolidado = obtener_consolidado()     # verificación de datos de interés (opcional)
+    if consolidado is None and st.session_state.get("_consolidado_fallo"):
+        st.markdown("<div class='veredicto mal'>⚠️ <b style='display:inline'>No se pudo cargar el consolidado.</b> Los "
+                    "resultados de esta pantalla NO incluyen la verificación con el consolidado, así que pueden ser "
+                    "distintos a los que ve otro usuario del mismo CE. Recargue la página en unos minutos; mientras "
+                    "tanto no se permite registrar la revisión.</div>", unsafe_allow_html=True)
     verif = verificar_con_consolidado(libro, consolidado) if consolidado else None
     codigo_ok = False
     if auto:
