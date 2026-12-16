@@ -3973,7 +3973,13 @@ def detalle_textos(parte):
               "Fecha inicial", "Registrado por (inicial)", "Fecha corregida", "Registrado por (corregida)"]]
 
 def preparar_mapa(ad):
-    """Filas del antes y después con la etiqueta del CE, sus pendientes y su situación (para mostrar_mapas_por_situacion)."""
+    """Filas del antes y después con la etiqueta del CE, sus pendientes y su situación (para mostrar_mapas_por_situacion).
+    Un solo nombre por código de CE: la autoevaluación inicial y la corregida pueden traer el nombre escrito distinto
+    (p. ej. con o sin tilde o punto). Con dos nombres, el mapa partía el CE en dos filas y la altura, calculada por
+    código, no alcanzaba: las filas se apretaban y no se veían todos los CE del eje Y."""
+    nombres = ad[ad["nombre_ce"].fillna("").astype(str).str.strip() != ""].groupby("codigo_ce")["nombre_ce"].agg(
+        lambda s: s.value_counts().index[0])                    # el nombre más repetido de cada CE
+    ad = ad.assign(nombre_ce=ad["codigo_ce"].map(nombres).fillna(ad["nombre_ce"]))
     sit = situacion_por_ce(ad)
     n_pend = ad[ad["resultado"].isin(PENDIENTES)].groupby("codigo_ce").size()
     return ad.assign(CE=[etiqueta_ce(c, n) for c, n in zip(ad["codigo_ce"], ad["nombre_ce"])],
