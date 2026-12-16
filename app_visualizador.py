@@ -920,7 +920,13 @@ def perfil_de_libro(wb):
 # F.2 Buenas prácticas (nivel 4): en cada fila, «Práctica que explica el resultado» y «Cómo se sostiene sin
 #   acompañamiento» (cada texto ocupa dos columnas combinadas: E:F y G:H; se leen ambas).
 # Cada tabla: {"hoja", "fila_enc", "letras": {clave: letra}, "encabezados": {clave: texto},
-#   "filas": [{"fila", "valores": {clave: texto}, "nivel", "obligatorio", "faltas": [claves vacías obligatorias]}]}
+#   "filas": [{"fila", "valores": {clave: texto}, "nivel", "obligatorio", "faltas": [claves vacías obligatorias], "exenta"}]}
+# EXCEPCIÓN (indicación de supervisión, dic. 2026): en SUBCATEGORIAS_SIN_ACCIONES (C2.3 Remediación) NO se exigen la
+#   evidencia ni la prioridad de la C Matriz ni la causa y las acciones de F.1, aunque esté en nivel 1 o 2: estos CE no
+#   impartirán Remediación para toda el aula en 2027. Si están vacías se marcan «no aplica» (no son inconsistencia).
+SUBCATEGORIAS_SIN_ACCIONES = {"C2.3"}
+NOTA_SIN_ACCIONES = ("No aplica incluir acciones de mejora para la categoría C2.3 Remediación así haya puntuado 1 o 2, ya "
+                     "que estos CE no impartirán Remediación para toda el aula en 2027.")
 def encabezado_desde(ws, claves, desde=1, hasta=12):
     """(fila, {clave: columna}) de la primera fila entre «desde» y «hasta» que tiene todas las claves (inicio del texto)."""
     for r in range(desde, min(hasta, ws.max_row) + 1):
@@ -930,9 +936,10 @@ def encabezado_desde(ws, claves, desde=1, hasta=12):
             return r, cols
     return None, {}
 
-def tabla_textos(ws, fila_enc, cols, requeridas, regla_nivel=None, combinadas=(), fin=None):
+def tabla_textos(ws, fila_enc, cols, requeridas, regla_nivel=None, combinadas=(), fin=None, exentas=()):
     """Filas con código de subcategoría desde fila_enc+1 hasta «fin» (o hasta otra tabla «F.n»). regla_nivel(n) dice si
-    los campos requeridos son obligatorios en esa fila (None = siempre). Las claves de «combinadas» leen dos columnas."""
+    los campos requeridos son obligatorios en esa fila (None = siempre). Las claves de «combinadas» leen dos columnas.
+    En las subcategorías de «exentas» (p. ej. C2.3) los campos nunca son obligatorios (ver SUBCATEGORIAS_SIN_ACCIONES)."""
     def texto(r, k):
         c = cols[k]
         partes = [ws.cell(r, c).value] + ([ws.cell(r, c + 1).value] if k in combinadas else [])
@@ -947,7 +954,8 @@ def tabla_textos(ws, fila_enc, cols, requeridas, regla_nivel=None, combinadas=()
             continue
         nivel = numero_o_texto(ws.cell(r, cols["nivel"]).value)
         n = int(nivel) if es_numero(nivel) else None
-        obligatorio = regla_nivel(n) if regla_nivel else True
+        exenta = valores["codigo"] in exentas
+        obligatorio = (regla_nivel(n) if regla_nivel else True) and not exenta
         faltas = []
         if obligatorio:
             for k in requeridas:
@@ -957,7 +965,7 @@ def tabla_textos(ws, fila_enc, cols, requeridas, regla_nivel=None, combinadas=()
                 elif contar_palabras(valores[k]) == 0:
                     faltas.append(k)
         filas.append({"fila": r, "valores": valores, "nivel": n if n is not None else (valores["nivel"] or None),
-                      "obligatorio": obligatorio, "faltas": faltas})
+                      "obligatorio": obligatorio, "faltas": faltas, "exenta": exenta})
     letras = {k: get_column_letter(c) + (f":{get_column_letter(c + 1)}" if k in combinadas else "")
               for k, c in cols.items()}
     return {"hoja": ws.title, "fila_enc": fila_enc, "letras": letras,
@@ -970,12 +978,13 @@ def textos_autoevaluacion(wb):
     if ws_c:
         fe, cols = encabezado_desde(ws_c, ["codigo", "subcategoria", "resultado", "nivel", "evidencia", "prioridad"])
         if fe:
-            res["C"] = tabla_textos(ws_c, fe, cols, ["evidencia", "prioridad"], regla_nivel=lambda n: n in (1, 2))
+            res["C"] = tabla_textos(ws_c, fe, cols, ["evidencia", "prioridad"], regla_nivel=lambda n: n in (1, 2),
+                                   exentas=SUBCATEGORIAS_SIN_ACCIONES)
     ws_f = buscar_hoja_por_nombre(wb, "f analisis")
     if ws_f:
         fe, cols = encabezado_desde(ws_f, ["codigo", "subcategoria", "nivel", "resultado", "causa", "posibles"])
         if fe:
-            res["F1"] = tabla_textos(ws_f, fe, cols, ["causa", "posibles"])
+            res["F1"] = tabla_textos(ws_f, fe, cols, ["causa", "posibles"], exentas=SUBCATEGORIAS_SIN_ACCIONES)
         inicio = next((c.row for c in ws_f["A"] if isinstance(c.value, str) and re.match(r"\s*F\.2", c.value)), None)
         if inicio:
             fe, cols = encabezado_desde(ws_f, ["codigo", "subcategoria", "nivel", "practica", "como se sostiene"],
@@ -1219,6 +1228,11 @@ def aplicar_estilos():
       .avatar-aviso .globo b {{ color:#0E6655; }}
       .avatar-aviso .globo .caso {{ display:block; margin-top:6px; padding-top:6px; border-top:1px dashed #138D75;
                                     color:#B42318; }}
+      /* Avatar del Resumen de concordancia (avatar_resumen): pequeño, arriba a la derecha junto al título */
+      .avatar-resumen {{ margin:-6px 0 8px; }}
+      .avatar-resumen .cont {{ max-width:520px; }}
+      .avatar-resumen img {{ width:54px; height:54px; flex-basis:54px; }}
+      .avatar-resumen .globo {{ font-size:0.8rem; padding:7px 10px; }}
       @keyframes avatar-entrada {{ from {{ opacity:0; transform:translateY(30px); }} to {{ opacity:1; transform:none; }} }}
       @keyframes avatar-saludo {{ 0%,100% {{ transform:translateY(0); }} 50% {{ transform:translateY(-6px); }} }}
 
@@ -1566,7 +1580,10 @@ def avatar_recordatorio(tipo):
                  "<ul><li><b>Inicial:</b> es la autoevaluación <b>tal como quedó después de la formación</b>, la primera "
                  "entrega del equipo directivo (puede tener inconsistencias).</li>"
                  "<li><b>Corregida:</b> es la autoevaluación <b>finalizada en la visita en campo</b>, después de pedir "
-                 "al equipo directivo que solvente las inconsistencias.</li></ul>"
+                 "al equipo directivo que solvente las inconsistencias. <b>También sirve para volver a cargar</b> la "
+                 "autoevaluación cuando el equipo directivo ya solventó las inconsistencias o los vacíos de información "
+                 "que quedaban: elija «Corregida», cárguela de nuevo y pulse «💾 Registrar revisión corregida» para "
+                 "<b>actualizar el registro</b> (supervisión usa siempre el registro más reciente).</li></ul>"
                  "Elegir bien la opción permite que supervisión compare el antes y el después de cada Centro Escolar.")
     st.markdown(f"<div class='avatar-guia{' listo' if tipo else ''}'><img src='{img}' alt='Asistente'>"
                 f"<div class='avatar-globo'>{texto}</div></div>", unsafe_allow_html=True)
@@ -1592,15 +1609,19 @@ def avatar_registro_flotante(tipo):
 # Si falta, el avatar muestra el recordatorio sin el botón para abrir el registro.
 SEGUNDOS_SEGUIMIENTO = 10
 
-def url_seguimiento():
-    """Link del registro de seguimiento desde Secrets (también si quedó por error dentro de [auth]), o ""."""
-    valor = leer_secreto("url_seguimiento")
+def url_de_secrets(clave):
+    """Link guardado en Secrets con esa clave (también si quedó por error dentro de [auth]); "" si falta o no es https."""
+    valor = leer_secreto(clave)
     if not valor:
         try:
-            valor = str(st.secrets["auth"].get("url_seguimiento", "")).strip() if "auth" in st.secrets else ""
+            valor = str(st.secrets["auth"].get(clave, "")).strip() if "auth" in st.secrets else ""
         except Exception:
             valor = ""
     return valor if valor.startswith("https://") else ""
+
+def url_seguimiento():
+    """Link del registro de seguimiento (línea url_seguimiento de Secrets), o ""."""
+    return url_de_secrets("url_seguimiento")
 AVATAR_LIDER_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
 <circle cx="60" cy="60" r="58" fill="#FCE4EC"/>
 <path d="M30 54c-2-22 12-36 30-36s32 14 30 36c1 18-2 30-8 38H38c-6-8-9-20-8-38z" fill="#5A3A29"/>
@@ -1782,12 +1803,14 @@ SECCIONES_TEXTOS = {
           ["codigo", "subcategoria", "resultado", "nivel", "evidencia", "prioridad"],
           {"evidencia": "falta texto", "prioridad": "falta Sí o No"},
           "En las subcategorías con Nivel del CE 1 o 2 es obligatorio escribir la «Evidencia y razón del nivel» y elegir "
-          "«Sí» o «No» en «Prioridad en el plan». En los niveles 3 y 4 es opcional."),
+          "«Sí» o «No» en «Prioridad en el plan». En los niveles 3 y 4 es opcional. Excepción: en C2.3 Remediación no "
+          "se exigen, aunque esté en nivel 1 o 2 (estos CE no impartirán Remediación para toda el aula en 2027)."),
     "F1": ("Hoja «F Análisis» · F.1 Brechas priorizadas (nivel 1 y luego nivel 2)",
            ["codigo", "subcategoria", "nivel", "resultado", "causa", "posibles"],
            {"causa": "falta texto", "posibles": "falta texto"},
            "Estas brechas pasan a la matriz del plan de mejora: en cada una se debe escribir la «Causa principal "
-           "identificada» y las «Posibles acciones»."),
+           "identificada» y las «Posibles acciones». Excepción: si aparece C2.3 Remediación, no se exigen (no aplica "
+           "incluir acciones de mejora para Remediación en 2027)."),
     "F2": ("Hoja «F Análisis» · F.2 Buenas prácticas para documentar y transferir (nivel 4)",
            ["codigo", "subcategoria", "nivel", "practica", "como se sostiene"],
            {"practica": "falta texto", "como se sostiene": "falta texto"},
@@ -1819,7 +1842,8 @@ def html_tabla_textos(tabla, columnas, requeridas, filas):
             elif k in requeridas and f["obligatorio"]:
                 tds += f"<td class='ab-correcta'>{texto}</td>"
             elif k in requeridas and not texto:
-                nota = "opcional" if f["nivel"] in (3, 4) else "no aplica"
+                nota = ("no aplica (C2.3)" if f.get("exenta") else
+                        "opcional" if f["nivel"] in (3, 4) else "no aplica")
                 tds += f"<td class='ab-opcional'><span class='ab-nota'>{nota}</span></td>"
             else:
                 tds += f"<td>{texto}</td>"
@@ -1853,6 +1877,21 @@ def indicaciones_textos(tabla, faltan):
         lineas.append((f"Fila {f['fila']} · {f['valores']['codigo']} (nivel {f['nivel']}):", f"{que}."))
     return lineas
 
+def avatar_sin_acciones(textos):
+    """Avatar (como el de los avisos por categoría) con la indicación de C2.3 Remediación (NOTA_SIN_ACCIONES) y, si en
+    esta autoevaluación C2.3 está en nivel 1 o 2 en la C Matriz o en F.1, dónde se marcó «no aplica»."""
+    donde = []
+    for clave_t, hoja in (("C", "C Matriz"), ("F1", "F.1 Brechas priorizadas")):
+        for f in ((textos or {}).get(clave_t) or {}).get("filas", []):
+            if f["valores"].get("codigo") in SUBCATEGORIAS_SIN_ACCIONES and f["nivel"] in (1, 2):
+                donde.append(f"{hoja} (fila {f['fila']}, nivel {f['nivel']})")
+    caso = (f"<span class='caso' style='color:#0E6655'>👉 En esta autoevaluación C2.3 está en {esc(' y '.join(donde))}: "
+            "sus celdas vacías se marcan «no aplica (C2.3)» y no cuentan como faltantes.</span>" if donde else "")
+    img = "data:image/svg+xml;base64," + base64.b64encode(AVATAR_AVISO_SVG.encode("utf-8")).decode("ascii")
+    st.markdown(f"<div class='avatar-aviso'><div class='cont'><img src='{img}' alt='Asistente'><div class='globo'>"
+                f"<b>Indicación para el líder de calidad 📌</b><br>{esc(NOTA_SIN_ACCIONES)}{caso}</div></div></div>",
+                unsafe_allow_html=True)
+
 def contenido_textos(auto, nombre_archivo, clave):
     """Imagen tipo Excel de dónde faltan textos o la prioridad (Sí/No) en la C Matriz (niveles 1 y 2), F.1 Brechas
     priorizadas y F.2 Buenas prácticas, con la indicación para el líder de calidad. Por defecto solo las filas con
@@ -1864,6 +1903,7 @@ def contenido_textos(auto, nombre_archivo, clave):
         return
     st.caption(f"Archivo: {nombre_archivo or 'autoevaluación'}. Se revisa que el equipo directivo haya escrito los "
                "textos y elegido la prioridad donde el instrumento lo exige. No se revisa si el contenido es adecuado.")
+    avatar_sin_acciones(textos)                 # C2.3 Remediación: no se exigen acciones de mejora (2027)
     completo = st.toggle("Mostrar las tablas completas (no solo las filas con faltantes)", key=f"w_textos_completo_{clave}")
     for clave_t, (titulo_t, columnas, requeridas, regla) in SECCIONES_TEXTOS.items():
         tabla = textos.get(clave_t)
@@ -2777,7 +2817,25 @@ def avatar_aviso_hoja(libro, nombre_hoja, comparacion):
                 unsafe_allow_html=True)
 
 @st.dialog("Resumen de concordancia", width="large")
+# Avatar junto al título de la ventana «Resumen de concordancia»: recuerda al líder de calidad que un dato inconsistente
+# puede venir de un archivo de Indicadores modificado por el equipo directivo. El link de consulta del consolidado NO
+# está en el código (repositorio público): va en Secrets, ANTES de [auth]:  url_consolidado = "https://docs.google.com/…"
+# Si falta, el avatar se muestra sin el botón.
+def avatar_resumen():
+    url = url_de_secrets("url_consolidado")
+    boton = (f"<a href='{esc(url)}' target='_blank' rel='noopener noreferrer' style='display:inline-block;margin-top:6px;"
+             "background:#138D75;color:#fff;text-decoration:none;font-weight:700;padding:4px 10px;border-radius:6px'>"
+             "Abrir el archivo consolidado ↗</a>" if url else "")
+    img = "data:image/svg+xml;base64," + base64.b64encode(AVATAR_AVISO_SVG.encode("utf-8")).decode("ascii")
+    st.markdown(f"<div class='avatar-aviso avatar-resumen'><div class='cont'><img src='{img}' alt='Asistente'>"
+                "<div class='globo'><b>Atención, líder de calidad 🔎</b><br>Si evidencia datos inconsistentes en el Excel "
+                "de Indicadores entregado a cada CE, puede deberse a modificaciones realizadas al archivo por parte del "
+                "cuerpo directivo. En tal sentido, verifique el dato proporcionado por el <b>Consolidado</b> y, para "
+                f"mayor aclaración, consulte el enlace directo del archivo consolidado.<br>{boton}</div></div></div>",
+                unsafe_allow_html=True)
+
 def ventana_resumen(libro, estado, verif=None, comparacion=None, consolidado=None, auto=None):
+    avatar_resumen()                            # junto al título: datos de Indicadores modificados → ver el Consolidado
     correctas = [n for n in libro["hojas"] if n in estado and not estado[n]]
     incorrectas = [n for n in libro["hojas"] if estado.get(n)]
     sin_comparar = len(libro["hojas"]) - len(correctas) - len(incorrectas)
@@ -3048,7 +3106,8 @@ def dibujar_textos_pendientes(lz, auto, util):
     lz.texto(titulo_textos(auto).replace("📝 ", ""), 21, COLORES["primario"], True, despues=2)
     lz.texto("Se revisa que el equipo directivo haya escrito los textos y elegido la prioridad donde el instrumento lo "
              "exige (no si el contenido es adecuado). Solo se muestran las filas con faltantes.", 15,
-             COLORES["texto_suave"], despues=6)
+             COLORES["texto_suave"], despues=4)
+    lz.texto(f"Indicación: {NOTA_SIN_ACCIONES}", 15, "#0E6655", True, despues=6)   # C2.3 (ver avatar_sin_acciones)
     rojo, verde = COLORES_INFORME["v-dif"], COLORES_INFORME["v-ok"]
     for clave, (titulo_t, columnas, requeridas, regla) in SECCIONES_TEXTOS.items():
         tabla = textos.get(clave)
@@ -3533,13 +3592,18 @@ def panel_registro(libro, auto, estado, codigo_ok, aviso):
     previo = (hecho[1], "usted, en esta sesión") if hecho and hecho[0] == tipo else registro_previo(codigo_ce(libro), tipo)
     if previo:
         fecha, quien = previo
-        st.sidebar.caption(f"✔ La revisión «{tipo}» de este CE ya está registrada ({fecha}). No es necesario volver a "
-                           "guardarla; solo regístrela de nuevo si cambió algo (supervisión usa la más reciente).")
+        st.sidebar.caption(f"✔ La revisión «{tipo}» de este CE ya está registrada ({fecha}). Si esa versión no presenta "
+                           "errores, no es necesario cargar una nueva. Si el equipo directivo corrigió el archivo, "
+                           "regístrelo otra vez: supervisión usa siempre el registro más reciente.")
         aviso.markdown(
             f"<div class='veredicto bien'>✅ <b style='display:inline'>La revisión {tipo.lower()} de este Centro Escolar "
-            f"ya fue registrada</b> ({esc(fecha)}{' · ' + esc(quien) if quien else ''}). Ya no es necesario guardarla otra "
-            "vez. Si va a consultar los resultados de otro Centro Escolar o la otra revisión, pulse "
-            "<b style='display:inline'>«Cambiar archivos»</b> en la barra lateral.</div>", unsafe_allow_html=True)
+            f"ya fue registrada</b> ({esc(fecha)}{' · ' + esc(quien) if quien else ''}). Si la versión de la "
+            "autoevaluación ya registrada no presenta errores, <b style='display:inline'>no es necesario cargar una "
+            "nueva</b>. Si el equipo directivo corrigió el archivo después de ese registro, cargue la nueva versión con "
+            "<b style='display:inline'>«Cambiar archivos»</b> y pulse <b style='display:inline'>«💾 Registrar revisión "
+            f"{tipo.lower()}»</b>: supervisión usa siempre el registro más reciente. Para consultar otro Centro Escolar o "
+            "la otra revisión, pulse también <b style='display:inline'>«Cambiar archivos»</b> en la barra lateral."
+            "</div>", unsafe_allow_html=True)
     else:
         st.session_state["_registro_pendiente"] = tipo
         st.sidebar.caption(f"Revisión «{tipo}». Si corresponde, compare primero los horarios (hoja C4.2).")
@@ -3899,10 +3963,13 @@ def faltantes_perfil(perfil, secciones=("C", "F", "F2")):
     """{subcategoría: [campos que faltan]} de un perfil de llenado, con los criterios de «Revisión del CE»:
     C Matriz en nivel 1 o 2 → «Evidencia y razón del nivel» y prioridad Sí/No; F.1 → causa principal y posibles
     acciones; F.2 → práctica y cómo se sostiene. Solo aparecen las subcategorías con algún campo obligatorio
-    (lista vacía = completa). «secciones» limita la revisión a C (C Matriz) o a F y F2 (F Análisis)."""
+    (lista vacía = completa). «secciones» limita la revisión a C (C Matriz) o a F y F2 (F Análisis).
+    C2.3 (SUBCATEGORIAS_SIN_ACCIONES) no se exige en la C Matriz ni en F.1, aunque esté en nivel 1 o 2."""
     res = {}
     perfil = {k: v for k, v in perfil.items() if k in secciones}
     for sc, v in (perfil.get("C") or {}).items():
+        if sc in SUBCATEGORIAS_SIN_ACCIONES:
+            continue
         try:
             if es_numero(v[0]) and int(v[0]) in (1, 2):
                 f = res.setdefault(sc, [])
@@ -3913,7 +3980,7 @@ def faltantes_perfil(perfil, secciones=("C", "F", "F2")):
         except (IndexError, TypeError, ValueError):
             continue
     for sc, v in (perfil.get("F") or {}).items():
-        if len(v) >= 5:
+        if len(v) >= 5 and sc not in SUBCATEGORIAS_SIN_ACCIONES:
             f = res.setdefault(sc, [])
             if not v[3]:
                 f.append("F.1: causa principal identificada")
@@ -4632,6 +4699,10 @@ Parte 2.
 Si falta al menos uno de esos campos, la subcategoría queda **Inconsistente** en esa revisión; si están todos, queda
 **Correcto**. En los niveles 3 y 4 de la C Matriz la evidencia y la prioridad son opcionales. Solo se revisa que el texto
 exista, no si su contenido es adecuado.
+
+**Excepción: C2.3 Remediación.** No aplica incluir acciones de mejora para C2.3 aunque haya puntuado 1 o 2, porque estos
+CE no impartirán Remediación para toda el aula en 2027. Por eso C2.3 no se exige ni en la C Matriz (evidencia y
+prioridad) ni en F.1 (causa y acciones), y no aparece en estos mapas.
 
 **De dónde salen los datos**
 Del perfil de llenado de la autoevaluación que estaba cargada cuando se pulsó **«💾 Registrar revisión inicial /
@@ -5719,7 +5790,7 @@ def mostrar_registro_revisiones():
     ini, cor = ult[ult["tipo_revision"] == "Inicial"], ult[ult["tipo_revision"] == "Corregida"]
     pct = lambda t: f"{100 * (t['estado'] == 'Correcto').mean():.0f} %" if len(t) else "—"
     r = ad["resultado"].value_counts()
-    k = st.columns(6)
+    k = st.container(key="cifras_ajuste_clave").columns(6)   # textos completos, sin «…» (ver B.1)
     k[0].metric("Indicadores correctos (inicial)", pct(ini))
     k[1].metric("Indicadores correctos (corregida)", pct(cor))
     k[2].metric("✅ Resueltas", int(r.get("Resuelta", 0)))
