@@ -3588,7 +3588,9 @@ def resumen_por_ce(ult, ad):
     df = pd.DataFrame(filas)
     for col in [c for c in df.columns if c.startswith("Indicadores ")]:
         df[col] = df[col].astype("Int64")                 # conteos sin decimales aunque falte una revisión
-    return df
+    if len(df):
+        df.insert(2, COL_SITUACION, df["Código CE"].map(situacion_por_ce(ad)))
+    return ordenar_por_situacion(df)
 
 def resumen_por_indicador(ult, ad):
     """Por indicador: CE con cada revisión, cuántos con inconsistencia y qué % son (el % se calcula sobre los CE
@@ -3610,11 +3612,81 @@ def resumen_por_indicador(ult, ad):
     return pd.DataFrame(filas)
 
 def matriz_ce_indicador(ad):
+    """Tabla CE × indicador con símbolos; la segunda columna es la situación del CE y las filas van agrupadas por ella."""
     if ad.empty:
         return pd.DataFrame()
     t = ad.assign(CE=ad["codigo_ce"] + " — " + ad["nombre_ce"].fillna(""), s=ad["resultado"].map(SIMBOLO_RESULTADO))
     mat = t.pivot_table(index="CE", columns="indicador", values="s", aggfunc="first", fill_value="")
-    return mat[sorted(mat.columns, key=orden_indicador)]
+    mat = mat[sorted(mat.columns, key=orden_indicador)].reset_index()
+    mat.columns.name = None
+    sit = situacion_por_ce(ad)
+    mat.insert(1, COL_SITUACION, mat["CE"].str.split(" — ").str[0].map(sit))
+    return ordenar_por_situacion(mat, "CE")
+
+# Situación de cada CE después del proceso de corrección (separa en el mapa, las tablas y el Excel a los CE que ya
+# solventaron sus inconsistencias de los que siguen con inconsistencias a pesar de la revisión corregida).
+# {situación: (icono, color, color claro para Excel, nombre corto de hoja de Excel)}; el orden es el de los cuadros.
+COL_SITUACION = "Situación del CE"
+SITUACIONES_CE = {
+    "Con inconsistencias después de la corrección": ("❌", "#B42318", "FDECEC", "CE con pendientes tras corregir"),
+    "Sin revisión corregida (con inconsistencias en la inicial)": ("⏳", "#ED7D31", "FBE5D6", "CE sin revisión corregida"),
+    "Solventado: sin inconsistencias en la corregida": ("✅", "#375623", "E2EFDA", "CE solventados"),
+    "Correcto desde la inicial (falta la corregida)": ("✅", "#A9D08E", "F1F8EC", "CE correctos en la inicial"),
+}
+
+def situacion_por_ce(ad):
+    """{código CE: situación} según el último registro inicial y corregido de cada CE:
+    con revisión corregida → «Con inconsistencias después de la corrección» si algún indicador sigue inconsistente en la
+    corregida, si no «Solventado»; sin revisión corregida → según la inicial tenga o no indicadores inconsistentes."""
+    sit = {}
+    for cod, g in ad.groupby("codigo_ce"):
+        if g["estado_cor"].notna().any():
+            sit[cod] = list(SITUACIONES_CE)[0 if (g["estado_cor"] == "Inconsistente").any() else 2]
+        else:
+            sit[cod] = list(SITUACIONES_CE)[1 if (g["estado_ini"] == "Inconsistente").any() else 3]
+    return sit
+
+def ordenar_por_situacion(df, col_ce="Código CE"):
+    """Agrupa las filas por situación (en el orden de SITUACIONES_CE) sin cambiar el orden dentro de cada grupo."""
+    if df.empty or COL_SITUACION not in df:
+        return df
+    orden = {s: i for i, s in enumerate(SITUACIONES_CE)}
+    return (df.assign(_s=df[COL_SITUACION].map(orden).fillna(len(orden)), _i=range(len(df)))
+            .sort_values(["_s", "_i"]).drop(columns=["_s", "_i"]).reset_index(drop=True))
+
+def colorear_situacion(ws):
+    """Excel: pinta cada celda de la columna «Situación del CE» con el color de su situación."""
+    from openpyxl.styles import Font, PatternFill
+    col = next((c.column for c in ws[1] if c.value == COL_SITUACION), None)
+    if not col:
+        return
+    for fila in range(2, ws.max_row + 1):
+        celda = ws.cell(fila, col)
+        datos = SITUACIONES_CE.get(celda.value)
+        if datos:
+            celda.fill = PatternFill("solid", fgColor=datos[2])
+            celda.font = Font(bold=True, color=datos[1].lstrip("#"))
+
+def mapa_ce_indicador(alt, t, orden):
+    """Mapa de calor CE × indicador (t = filas del antes y después con las columnas CE y pend)."""
+    orden_ce = (t.drop_duplicates("codigo_ce").assign(_l=lambda x: x["codigo_ce"].str.len())
+                .sort_values(["pend", "_l", "codigo_ce"], ascending=[False, True, True])["CE"].tolist())
+    t = t.assign(Inicial=t["estado_ini"].fillna("—"), Corregida=t["estado_cor"].fillna("—"),
+                 reg_ini=(t["registrado_por_ini"].fillna("—") + " · " + t["fecha_ini"].fillna("—")),
+                 reg_cor=(t["registrado_por_cor"].fillna("—") + " · " + t["fecha_cor"].fillna("—")))
+    return alt.Chart(t).mark_rect(stroke="white", strokeWidth=1).encode(
+        x=alt.X("indicador:N", sort=orden, title=None, axis=alt.Axis(orient="top", labelAngle=-90)),
+        y=alt.Y("CE:N", sort=orden_ce, title=None, axis=alt.Axis(labelLimit=260)),
+        color=alt.Color("resultado:N", title="Resultado", legend=alt.Legend(orient="bottom", columns=4),
+                        scale=alt.Scale(domain=list(COLORES_MAPA), range=list(COLORES_MAPA.values()))),
+        tooltip=["CE", alt.Tooltip(f"{COL_SITUACION}:N"), alt.Tooltip("indicador:N", title="Indicador"), "Inicial",
+                 "Corregida", alt.Tooltip("resultado:N", title="Resultado"),
+                 alt.Tooltip("pend:Q", title="Pendientes del CE"), alt.Tooltip("reg_ini:N", title="Registró la inicial"),
+                 alt.Tooltip("reg_cor:N", title="Registró la corregida")]
+    ).properties(height=ALTO_FILA_MAPA * len(orden_ce),
+                 # «fit-x»: solo el ancho se ajusta a la página. Con el «fit» que Streamlit usa por defecto, la altura
+                 # también debía contener las etiquetas de arriba y la leyenda, y con pocos CE las filas se aplastaban.
+                 autosize=alt.AutoSizeParams(type="fit-x", contains="padding"))
 
 # Avance del proceso: qué CE del consolidado ya registraron su revisión inicial y su revisión corregida.
 ESTADOS_AVANCE = {"Inicial y corregida": "#1F4E79", "Solo inicial (falta corregida)": "#9DC3E6",
@@ -3689,7 +3761,9 @@ def detalle_antes_despues(ad, con_hoja=True):
     t = ad[cols].rename(columns=NOMBRES_DETALLE)
     for col in ("Datos inconsistentes (inicial)", "Datos inconsistentes (corregida)"):
         t[col] = pd.to_numeric(t[col], errors="coerce").astype("Int64")   # sin decimales aunque falte una revisión
-    return t
+    if len(t):
+        t.insert(2, COL_SITUACION, t["Código CE"].map(situacion_por_ce(ad)))
+    return ordenar_por_situacion(t)
 
 # Vistas de inconsistencias por CE e indicador (inicial vs corregida), a partir del registro del Google Sheet ---------
 COLORES_REVISION = {"Inicial": "#ED7D31", "Corregida": "#1F4E79"}
@@ -3718,10 +3792,11 @@ def inconsistencias_por_ce(ad):
     df = pd.DataFrame(filas, columns=cols)
     for c in COL_N.values():
         df[c] = df[c].astype("Int64")
+    df.insert(2, COL_SITUACION, df["Código CE"].map(situacion_por_ce(ad)))
     pend = df[COL_N["Corregida"]].fillna(df[COL_N["Inicial"]]).fillna(0).astype(int)
-    return (df.assign(_p=pend, _l=df["Código CE"].str.len())
-            .sort_values(["_p", "_l", "Código CE"], ascending=[False, True, True])
-            .drop(columns=["_p", "_l"]).reset_index(drop=True))
+    return ordenar_por_situacion(df.assign(_p=pend, _l=df["Código CE"].str.len())
+                                 .sort_values(["_p", "_l", "Código CE"], ascending=[False, True, True])
+                                 .drop(columns=["_p", "_l"]).reset_index(drop=True))
 
 def grafico_antes_despues_ce(alt, tabla):
     """Puntos unidos por una línea: indicadores con inconsistencia en la inicial (naranja) y en la corregida (azul).
@@ -3774,13 +3849,24 @@ def excel_supervision(registro, ult, ad, por_ce, por_ind, matriz, avance, incons
     salida = detalle_antes_despues(ad)
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as w:
+        if incons is not None and len(incons):            # situación de los CE: resumen y una hoja por situación
+            n_sit = incons[COL_SITUACION].value_counts()
+            pd.DataFrame({COL_SITUACION: list(SITUACIONES_CE),
+                          "CE": [int(n_sit.get(s, 0)) for s in SITUACIONES_CE],
+                          "% de los CE registrados": [round(100 * n_sit.get(s, 0) / len(incons), 1)
+                                                      for s in SITUACIONES_CE]}
+                         ).to_excel(w, sheet_name="Situación de los CE", index=False)
         avance.to_excel(w, sheet_name="Avance por CE", index=False)
         por_ce.to_excel(w, sheet_name="Resumen por CE", index=False)
         if incons is not None:
             incons.to_excel(w, sheet_name="Inconsistencias por CE", index=False)
+            for s, (_, _, _, hoja_s) in SITUACIONES_CE.items():
+                parte = incons[incons[COL_SITUACION] == s]
+                if len(parte):
+                    parte.to_excel(w, sheet_name=hoja_s, index=False)
         por_ind.to_excel(w, sheet_name="Resumen por indicador", index=False)
         salida.to_excel(w, sheet_name="Antes y después", index=False)
-        matriz.to_excel(w, sheet_name="Matriz CE x indicador")
+        matriz.to_excel(w, sheet_name="Matriz CE x indicador", index=False)
         registro.to_excel(w, sheet_name="Registro completo", index=False)
         for ws in w.book.worksheets:                           # encabezados en azul y anchos legibles
             for c in ws[1]:
@@ -3789,7 +3875,8 @@ def excel_supervision(registro, ult, ad, por_ce, por_ind, matriz, avance, incons
             for col in ws.columns:
                 largo = max((len(str(c.value)) for c in col if c.value is not None), default=8)
                 ws.column_dimensions[col[0].column_letter].width = min(60, max(10, largo + 2))
-            ws.freeze_panes = "B2" if ws.title == "Matriz CE x indicador" else "A2"
+            ws.freeze_panes = "C2" if ws.title == "Matriz CE x indicador" else "A2"
+            colorear_situacion(ws)                             # «Situación del CE» con el color de cada situación
         hoja = w.book["Resumen por indicador"]
         if len(por_ind):
             graf = BarChart()
@@ -3840,7 +3927,15 @@ escrito es válido, y en C6.2 solo cuenta como inconsistencia dejarlo en blanco.
   corregida, con cuántos se resolvieron, persisten o son nuevos.
 - **Indicadores con inconsistencia: inicial vs corregida:** por indicador, cuántos CE lo tenían inconsistente en cada
   revisión.
-- **Mapa por CE e indicador:** un cuadro por CE e indicador con el color de ese resultado, ordenado de más a menos pendientes.
+- **Situación del CE:** cada CE queda en una sola situación:
+  - **❌ Con inconsistencias después de la corrección:** ya registró la corregida y algún indicador sigue inconsistente;
+  - **⏳ Sin revisión corregida (con inconsistencias en la inicial):** aún falta registrar la corregida;
+  - **✅ Solventado:** registró la corregida y ya no tiene indicadores inconsistentes;
+  - **✅ Correcto desde la inicial (falta la corregida):** sin inconsistencias en la inicial.
+
+  Las tablas y el Excel traen la columna «Situación del CE» y agrupan las filas por ella.
+- **Mapa por CE e indicador:** un mapa separado por cada situación, con un cuadro por CE e indicador pintado según su
+  resultado y ordenado de más a menos pendientes.
 - **Resumen por indicador:** el % de CE con inconsistencia se calcula solo sobre los CE que ya tienen esa revisión
   registrada.
 """
@@ -4094,8 +4189,10 @@ Cada fila es un **CE con al menos un indicador inconsistente** en alguna de sus 
 Ejemplo: naranja en 5 y azul en 1 → el CE tenía 5 indicadores con error y le queda 1.
 
 **Orden**
-De más a menos indicadores pendientes (los de la corregida si existe; si no, los de la inicial). Los CE sin ninguna
-inconsistencia no aparecen; debajo del gráfico se indica cuántos son.
+Agrupado por la «Situación del CE» (primero los que siguen con inconsistencias después de la corrección, luego los que
+aún no registran la corregida y al final los solventados) y, dentro de cada situación, de más a menos indicadores
+pendientes (los de la corregida si existe; si no, los de la inicial). Los CE sin ninguna inconsistencia no aparecen;
+debajo del gráfico se indica cuántos son.
 
 **Cómo usarlo**
 Pase el cursor sobre un punto para ver qué indicadores son. La lista completa está en la tabla «Indicadores con
@@ -4103,9 +4200,19 @@ inconsistencia por CE».
 """),
     "reg_incons": ("de la tabla", """
 **Qué muestra**
-Una fila por CE con **qué indicadores** quedaron inconsistentes en cada revisión, ordenada de más a menos pendientes.
+Una fila por CE con **qué indicadores** quedaron inconsistentes en cada revisión. Las filas van agrupadas por la
+«Situación del CE» y, dentro de cada una, de más a menos pendientes.
 
 **Columnas**
+- **Situación del CE:** separa a los CE que ya solventaron sus inconsistencias de los que siguen con ellas:
+
+| Situación | Cuándo | Qué hacer |
+|---|---|---|
+| ❌ Con inconsistencias después de la corrección | Ya registró la corregida y algún indicador sigue inconsistente. | Dar acompañamiento: el proceso de corrección no resolvió todo. |
+| ⏳ Sin revisión corregida | Tiene inconsistencias en la inicial y aún falta registrar la corregida. | Recordar que se corrija y se registre. |
+| ✅ Solventado | Registró la corregida y ya no tiene indicadores inconsistentes. | Nada: el CE terminó el proceso. |
+| ✅ Correcto desde la inicial | Sin inconsistencias en la inicial; falta registrar la corregida. | Registrar la corregida si corresponde. |
+
 - **Indicadores con inconsistencia (inicial / corregida):** los códigos, p. ej. «C1.2, C4.3».
   - «Ninguno» = todos los indicadores de esa revisión quedaron correctos.
   - «Falta inicial» / «Falta corregida» = esa revisión aún no se registra.
@@ -4144,6 +4251,19 @@ de 30 % a 15 %, no de 30 a 3.
 """),
     "reg_mapa": ("del gráfico", """
 **Qué muestra**
+Primero, cuántos CE hay en cada **situación** (cifras y barra de colores). Debajo, **un mapa separado por situación**,
+para no mezclar a los CE que ya solventaron sus inconsistencias con los que siguen con ellas:
+
+| Situación | Cuándo | Qué hacer |
+|---|---|---|
+| ❌ Con inconsistencias después de la corrección | Ya registró la corregida y algún indicador sigue inconsistente. | Dar acompañamiento: el proceso de corrección no resolvió todo. |
+| ⏳ Sin revisión corregida | Tiene inconsistencias en la inicial y aún falta registrar la corregida. | Recordar que se corrija y se registre. |
+| ✅ Solventado | Registró la corregida y ya no tiene indicadores inconsistentes. | Nada: el CE terminó el proceso. |
+| ✅ Correcto desde la inicial | Sin inconsistencias en la inicial; falta registrar la corregida. | Registrar la corregida si corresponde. |
+
+Solo viene abierto el mapa de los CE con inconsistencias después de la corrección; pulse los demás para abrirlos.
+
+**Los cuadros de cada mapa**
 Un cuadro por cada **CE (filas)** e **indicador (columnas)**, pintado según el resultado del antes y después:
 
 | Color | Resultado | Significado |
@@ -4158,20 +4278,22 @@ Un cuadro por cada **CE (filas)** e **indicador (columnas)**, pintado según el 
 
 Rojo, naranja y rosado son los **pendientes**.
 
-**Orden y filtro**
-Los CE van de más a menos pendientes. Con más de 30 CE, el interruptor «Mostrar solo los CE con inconsistencias
-pendientes» viene activado; desactívelo para ver todos.
+**Orden**
+Dentro de cada mapa, los CE van de más a menos pendientes. Ejemplo: en el mapa «❌ Con inconsistencias después de la
+corrección», un CE con 3 cuadros rojos aparece antes que uno con 1.
 
 **Cómo leerlo**
 - Una **fila** con mucho rojo = CE que necesita acompañamiento.
 - Una **columna** con mucho rojo = indicador que a los CE les cuesta reportar bien.
 
-Pase el cursor sobre un cuadro para ver el estado inicial y el corregido, cuántos pendientes tiene el CE y quién
-registró cada revisión y cuándo.
+Pase el cursor sobre un cuadro para ver la situación del CE, el estado inicial y el corregido, cuántos pendientes tiene
+el CE y quién registró cada revisión y cuándo.
 """),
     "reg_matriz": ("de la tabla", """
 **Qué muestra**
-La misma información del mapa de colores, en tabla y con símbolos: una fila por CE y una columna por indicador.
+La misma información del mapa de colores, en tabla y con símbolos: una fila por CE y una columna por indicador. La
+segunda columna es la **Situación del CE** y las filas van agrupadas por ella (❌ con inconsistencias después de la
+corrección, ⏳ sin revisión corregida, ✅ solventado, ✅ correcto desde la inicial).
 
 | Símbolo | Significado |
 |---|---|
@@ -4185,12 +4307,14 @@ La misma información del mapa de colores, en tabla y con símbolos: una fila po
 | Celda vacía | Ese indicador no se registró para el CE. |
 
 **Cómo usarla**
-Para revisar un CE completo de un vistazo, o para descargarla en Excel y filtrar por indicador. A diferencia del mapa,
-aquí aparecen todos los CE (no se aplica el interruptor de pendientes).
+Para revisar un CE completo de un vistazo, o para descargarla en Excel y filtrar por situación o por indicador. En el
+Excel, la columna «Situación del CE» lleva el color de cada situación.
 """),
     "reg_por_ce": ("de la tabla", """
 **Qué muestra**
-Una fila por CE con el resumen de cada revisión; se usa el registro más reciente de cada tipo.
+Una fila por CE con el resumen de cada revisión; se usa el registro más reciente de cada tipo. La columna **Situación
+del CE** indica si el CE ya solventó sus inconsistencias o si sigue con ellas después de la corrección; las filas van
+agrupadas por ella.
 
 **Columnas de la inicial y de la corregida**
 - **Fecha:** cuándo se registró.
@@ -4235,7 +4359,7 @@ directivos.
 La tabla más completa: una fila por CE e indicador con todo el antes y después.
 
 **Columnas**
-- **Código CE, Centro escolar, Indicador.**
+- **Código CE, Centro escolar, Situación del CE, Indicador.** Las filas van agrupadas por la situación del CE.
 - **Estado inicial / Estado corregida:** «Correcto» o «Inconsistente» (vacío si esa revisión no existe).
 - **Resultado:** Correcto en ambas, Resuelta, Persiste, Nueva inconsistencia, Sin revisión corregida, etc.
 - **Datos inconsistentes (inicial / corregida):** cuántos datos de interés de ese indicador no coincidieron.
@@ -5234,15 +5358,17 @@ def mostrar_registro_revisiones():
         n_sin = int(((incons[COL_N["Inicial"]].fillna(0) + incons[COL_N["Corregida"]].fillna(0)) == 0).sum())
         st.caption("Cada fila es un CE: el punto naranja indica cuántos indicadores tenían inconsistencia en la revisión "
                    "inicial y el azul cuántos quedan en la corregida; la línea gris es el avance. Si solo se ve el punto "
-                   "naranja, falta registrar la corregida; si solo se ve el azul, el número no cambió. Ordenado de más a "
-                   "menos pendientes." + (f" No se muestran {n_sin} CE sin inconsistencias." if n_sin else ""))
+                   "naranja, falta registrar la corregida; si solo se ve el azul, el número no cambió. Agrupado por la "
+                   "situación del CE (primero los que siguen con inconsistencias después de la corrección) y, dentro de "
+                   "cada situación, de más a menos pendientes." + (f" No se muestran {n_sin} CE sin inconsistencias." if n_sin else ""))
 
     # Tabla: qué indicadores fallan en cada CE --------------------------------------------------------
     st.markdown("<div class='interes-titulo'>Indicadores con inconsistencia por CE</div>", unsafe_allow_html=True)
     explicacion("reg_incons")
     tabla_xlsx(incons, "Inconsistencias por CE", "reg_incons")
     st.caption("Indica qué solicitarle a cada CE: los indicadores de la columna «corregida» siguen pendientes. "
-               "«Falta corregida» = aún no se registra la autoevaluación corregida.")
+               "«Falta corregida» = aún no se registra la autoevaluación corregida. Las filas van agrupadas por la "
+               "«Situación del CE»: primero los que siguen con inconsistencias después de la corrección.")
 
     # Barras por indicador: inicial vs corregida ------------------------------------------------------
     st.markdown("<div class='interes-titulo'>Indicadores con inconsistencia: inicial vs corregida</div>",
@@ -5256,43 +5382,45 @@ def mostrar_registro_revisiones():
     # Mapa de calor CE × indicador -------------------------------------------------------------------
     st.markdown("<div class='interes-titulo'>Mapa por CE e indicador</div>", unsafe_allow_html=True)
     explicacion("reg_mapa")
+    sit = situacion_por_ce(ad)
     n_pend = ad[ad["resultado"].isin(PENDIENTES)].groupby("codigo_ce").size()
     t = ad.assign(CE=[etiqueta_ce(c, n) for c, n in zip(ad["codigo_ce"], ad["nombre_ce"])],
-                  pend=ad["codigo_ce"].map(n_pend).fillna(0).astype(int))
-    n_ce = t["codigo_ce"].nunique()
-    solo = st.toggle("Mostrar solo los CE con inconsistencias pendientes", value=n_ce > 30, key="sup_solo_pend")
-    if solo:
-        t = t[t["pend"] > 0]
-    if t.empty:
-        st.caption("Ningún CE tiene inconsistencias pendientes.")
-    else:
-        orden_ce = (t.drop_duplicates("codigo_ce").assign(_l=lambda x: x["codigo_ce"].str.len())
-                    .sort_values(["pend", "_l", "codigo_ce"], ascending=[False, True, True])["CE"].tolist())
-        t = t.assign(Inicial=t["estado_ini"].fillna("—"), Corregida=t["estado_cor"].fillna("—"),
-                     reg_ini=(t["registrado_por_ini"].fillna("—") + " · " + t["fecha_ini"].fillna("—")),
-                     reg_cor=(t["registrado_por_cor"].fillna("—") + " · " + t["fecha_cor"].fillna("—")))
-        st.altair_chart(alt.Chart(t).mark_rect(stroke="white", strokeWidth=1).encode(
-            x=alt.X("indicador:N", sort=orden, title=None, axis=alt.Axis(orient="top", labelAngle=-90)),
-            y=alt.Y("CE:N", sort=orden_ce, title=None, axis=alt.Axis(labelLimit=260)),
-            color=alt.Color("resultado:N", title="Resultado", legend=alt.Legend(orient="bottom", columns=4),
-                            scale=alt.Scale(domain=list(COLORES_MAPA), range=list(COLORES_MAPA.values()))),
-            tooltip=["CE", alt.Tooltip("indicador:N", title="Indicador"), "Inicial", "Corregida",
-                     alt.Tooltip("resultado:N", title="Resultado"), alt.Tooltip("pend:Q", title="Pendientes del CE"),
-                     alt.Tooltip("reg_ini:N", title="Registró la inicial"),
-                     alt.Tooltip("reg_cor:N", title="Registró la corregida")]
-        ).properties(height=ALTO_FILA_MAPA * len(orden_ce),
-                     # «fit-x»: solo el ancho se ajusta a la página. Con el «fit» que Streamlit usa por defecto, la
-                     # altura también debía contener las etiquetas de arriba y la leyenda, y con pocos CE las filas
-                     # quedaban aplastadas y los nombres se sobreponían.
-                     autosize=alt.AutoSizeParams(type="fit-x", contains="padding")),
-            use_container_width=True)
-        st.caption("Ordenado de más a menos pendientes. Las columnas con mucho rojo señalan indicadores que a los CE les "
-                   "cuesta reportar bien.")
+                  pend=ad["codigo_ce"].map(n_pend).fillna(0).astype(int), **{COL_SITUACION: ad["codigo_ce"].map(sit)})
+    n_sit = pd.Series(sit).value_counts()
+    n_ce = len(sit)
+    k = st.columns(len(SITUACIONES_CE))
+    for col, (s, (icono, *_)) in zip(k, SITUACIONES_CE.items()):
+        col.metric(f"{icono} {s}", int(n_sit.get(s, 0)),
+                   f"{100 * n_sit.get(s, 0) / n_ce:.0f} % de {n_ce} CE" if n_ce else None, delta_color="off")
+    d = pd.DataFrame({COL_SITUACION: list(SITUACIONES_CE), "CE": [int(n_sit.get(s, 0)) for s in SITUACIONES_CE]})
+    d = d[d["CE"] > 0].assign(x="CE", orden=lambda x: x[COL_SITUACION].map(list(SITUACIONES_CE).index))
+    st.altair_chart(alt.Chart(d).mark_bar(height=34).encode(
+        x=alt.X("CE:Q", stack="normalize", axis=alt.Axis(format="%", title=None)),
+        y=alt.Y("x:N", axis=None), order=alt.Order("orden:Q"),
+        color=alt.Color(f"{COL_SITUACION}:N", title=None, legend=alt.Legend(orient="bottom", columns=2, labelLimit=400),
+                        scale=alt.Scale(domain=list(SITUACIONES_CE), range=[v[1] for v in SITUACIONES_CE.values()])),
+        tooltip=[COL_SITUACION, "CE"]).properties(height=90), use_container_width=True)
+    st.caption("Cada CE aparece en un solo mapa, según su situación. Ábralos para ver qué indicadores siguen pendientes.")
+    for i, (s, (icono, *_)) in enumerate(SITUACIONES_CE.items()):
+        parte = t[t[COL_SITUACION] == s]
+        if parte.empty:
+            continue
+        with st.expander(f"{icono} {s} · {parte['codigo_ce'].nunique()} CE", expanded=i == 0):
+            st.altair_chart(mapa_ce_indicador(alt, parte, orden), use_container_width=True)
+            st.caption(("Estos CE ya registraron la revisión corregida, pero siguen con indicadores inconsistentes (rojo "
+                        "«Persiste» o naranja «Nueva inconsistencia»): son los que necesitan acompañamiento. " if i == 0 else
+                        "Aún falta registrar su revisión corregida; los cuadros rosados son las inconsistencias de la "
+                        "inicial por corregir. " if i == 1 else
+                        "Registraron la revisión corregida y ya no tienen indicadores inconsistentes: verde oscuro = "
+                        "resuelto en la corregida. " if i == 2 else
+                        "Sin inconsistencias en la revisión inicial; aún no registran la corregida. ")
+                       + "Ordenado de más a menos pendientes.")
     with st.expander("Matriz en tabla (símbolos)"):
         st.caption("✅ correcto en ambas · ❌→✅ resuelta · ❌→❌ persiste · ✅→❌ nueva inconsistencia · "
-                   "«falta corregida» = aún no se registró la autoevaluación corregida.")
+                   "«falta corregida» = aún no se registró la autoevaluación corregida. Las filas van agrupadas por la "
+                   "«Situación del CE».")
         explicacion("reg_matriz")
-        tabla_xlsx(matriz.reset_index(), "Matriz CE x indicador", "reg_matriz")
+        tabla_xlsx(matriz, "Matriz CE x indicador", "reg_matriz")
     with st.expander("Resumen por CE"):
         explicacion("reg_por_ce")
         tabla_xlsx(por_ce, "Resumen por CE", "reg_por_ce")
@@ -5858,6 +5986,7 @@ def excel_analisis(hojas):
                 largo = max((len(str(c.value)) for c in list(col)[:200] if c.value is not None), default=8)
                 ws.column_dimensions[col[0].column_letter].width = min(45, max(9, largo + 2))
             ws.freeze_panes = "C2"
+            colorear_situacion(ws)                             # tablas de Supervisión con «Situación del CE»
     return buf.getvalue()
 
 MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
