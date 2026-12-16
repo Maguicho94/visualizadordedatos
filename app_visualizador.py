@@ -7092,6 +7092,14 @@ def main():
     avatar_seguimiento()                    # avatar arriba a la derecha: registro de seguimiento de la visita de campo
     if es_supervisor():                     # pestaña extra solo para los correos de supervisión
         seccion = st.sidebar.radio("Sección", ["📄 Revisión del CE", "📊 Supervisión"], key="seccion")
+        # Al cambiar de sección, Streamlit deja la pantalla anterior (carga de archivos, barra lateral…) a media
+        # transparencia hasta que termina de dibujar la nueva, y Supervisión tarda unos segundos (lee el registro).
+        # En esa ejecución se ocultan los elementos «viejos» de inmediato. Siempre se dibuja en la misma posición,
+        # para que en la ejecución siguiente la regla se reemplace por un estilo vacío al instante.
+        cambio = st.session_state.get("_seccion_previa", seccion) != seccion
+        st.session_state["_seccion_previa"] = seccion
+        st.markdown("<style>[data-stale='true']{display:none !important;}</style>" if cambio else "<style></style>",
+                    unsafe_allow_html=True)
         if seccion == "📊 Supervisión":
             marcar_presencia(seccion="Supervisión", ce="")
             atender_salida()                # recordatorio al cerrar sesión / cerrar la página sin registrar
