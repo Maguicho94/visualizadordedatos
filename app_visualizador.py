@@ -1171,6 +1171,13 @@ def aplicar_estilos():
       .horario-interes {{ font-weight:700; font-size:0.95rem; margin:12px 0 6px; }}
       .horario-total .tarjetas {{ margin-bottom:0; }}
 
+      /* Cifras (st.metric) de Supervisión con textos largos («Con inconsistencias después de la corrección»): Streamlit
+         las corta con «…»; dentro de los contenedores «cifras_ajuste_…» el texto pasa a la línea siguiente. */
+      [class*="st-key-cifras_ajuste_"] [data-testid="stMetric"] * {{ white-space:normal !important;
+        overflow:visible !important; text-overflow:clip !important; overflow-wrap:break-word; }}
+      [class*="st-key-cifras_ajuste_"] [data-testid="stMetricLabel"] {{ height:auto !important; min-height:0; }}
+      [class*="st-key-cifras_ajuste_"] [data-testid="stMetricLabel"] p {{ line-height:1.3; }}
+
       /* Selector de hoja para celular: oculto en pantallas grandes (allí está la lista lateral) */
       .st-key-nav_movil {{ display:none; }}
       /* Tablas con descarga en Excel (tabla_xlsx): se oculta la descarga CSV de la barra de la tabla */
@@ -3827,7 +3834,7 @@ def mostrar_mapas_por_situacion(alt, t, orden, clave, notas, detalle, nombre_exc
     t = filas del antes y después con CE, pend y COL_SITUACION; notas = texto bajo cada mapa (una por situación)."""
     sit = t.drop_duplicates("codigo_ce").set_index("codigo_ce")[COL_SITUACION]
     n_sit, n_ce = sit.value_counts(), len(sit)
-    k = st.columns(len(SITUACIONES_CE))
+    k = st.container(key=f"cifras_ajuste_{clave}").columns(len(SITUACIONES_CE))   # textos completos (ver B.1)
     for col, (s, (icono, *_)) in zip(k, SITUACIONES_CE.items()):
         col.metric(f"{icono} {s}", int(n_sit.get(s, 0)),
                    f"{100 * n_sit.get(s, 0) / n_ce:.0f} % de {n_ce} CE" if n_ce else None, delta_color="off")
@@ -5581,7 +5588,7 @@ def mostrar_verificacion_visitas(registro):
     st.caption(f"Programación: {origen} · {len(ver)} CE programados. Registro y cargas: datos actuales de la página "
                "(pulse «Actualizar datos» arriba para refrescarlos).")
     e = ver["Estado"].value_counts()
-    k = st.columns(4)
+    k = st.container(key="cifras_ajuste_visitas").columns(4)   # textos completos, sin «…» (ver B.1)
     k[0].metric("CE programados", len(ver))
     for i, est in enumerate(ESTADOS_VISITA, 1):
         k[i].metric(est, int(e.get(est, 0)),
