@@ -3537,6 +3537,96 @@ def es_supervisor():
     correo = str(st.user.get("email", "") or "").strip().lower()
     return bool(correo) and correo in lista_correos("correos_supervision")
 
+# B.5c Usuarios conectados (panel de Supervisión) ---------------------------------------------------------------------
+# Solo en memoria del servidor (no se escribe en el Drive ni en archivos): cada pestaña del navegador con la sesión
+# iniciada deja su correo, la sección en uso y la hora de su última acción. «Conectado» = la pestaña sigue abierta
+# (el servidor mantiene viva su conexión); al cerrarla o reiniciarse la app desaparece de la lista.
+MINUTOS_INACTIVO = 15                           # sin acciones en este tiempo: se muestra como «inactivo»
+
+@st.cache_resource(show_spinner=False)
+def registro_presencia():
+    """{id de sesión: {"correo", "nombre", "rol", "seccion", "ce", "inicio", "ultimo"}} compartido por TODAS las
+    sesiones del servidor."""
+    return {"candado": threading.Lock(), "sesiones": {}}
+
+def id_sesion():
+    try:
+        from streamlit.runtime.scriptrunner import get_script_run_ctx
+        ctx = get_script_run_ctx()
+        return ctx.session_id if ctx else None
+    except Exception:
+        return None
+
+def sesion_abierta(sid):
+    """True si la pestaña de esa sesión sigue conectada. Si la versión de Streamlit no permite saberlo, se usa solo
+    la última actividad."""
+    try:
+        from streamlit.runtime import Runtime
+        return Runtime.instance().is_active_session(sid)
+    except Exception:
+        return None
+
+def marcar_presencia(**datos):
+    """Actualiza la presencia de esta sesión (correo, sección, CE abierto…) con la hora de esta acción."""
+    sid = id_sesion()
+    correo = str(st.user.get("email", "") or "").strip().lower()
+    if not sid or not correo:
+        return
+    reg, ahora = registro_presencia(), time.time()
+    with reg["candado"]:
+        s = reg["sesiones"].setdefault(sid, {"inicio": ahora, "seccion": "", "ce": ""})
+        s.update(correo=correo, nombre=str(st.user.get("name", "") or ""), ultimo=ahora,
+                 rol="Supervisión" if es_supervisor() else "Revisor", **datos)
+
+def conectados():
+    """DataFrame con una fila por correo conectado (varias pestañas del mismo correo se juntan). Limpia las sesiones
+    cerradas."""
+    reg, ahora = registro_presencia(), time.time()
+    with reg["candado"]:
+        for sid in list(reg["sesiones"]):
+            abierta = sesion_abierta(sid)
+            if abierta is False or (abierta is None and ahora - reg["sesiones"][sid]["ultimo"] > MINUTOS_INACTIVO * 60):
+                reg["sesiones"].pop(sid)
+        sesiones = [dict(s) for s in reg["sesiones"].values()]
+    filas = []
+    for correo in sorted({s["correo"] for s in sesiones}):
+        ss = sorted((s for s in sesiones if s["correo"] == correo), key=lambda s: s["ultimo"], reverse=True)
+        ultimo = ss[0]["ultimo"]
+        minutos = int((ahora - ultimo) // 60)
+        filas.append({
+            "Estado": "🟢 Activo" if minutos < MINUTOS_INACTIVO else "🟡 Inactivo",
+            "Correo": correo, "Nombre": ss[0]["nombre"], "Rol": ss[0]["rol"],
+            "Sección": ss[0]["seccion"] or "—", "CE abierto": ss[0]["ce"] or "—",
+            "Última acción": "ahora" if minutos < 1 else f"hace {minutos} min",
+            "Conectado desde": dt.datetime.fromtimestamp(min(s["inicio"] for s in ss), ZONA_HORARIA).strftime("%H:%M"),
+            "Pestañas": len(ss), "_ultimo": ultimo})
+    df = pd.DataFrame(filas, columns=["Estado", "Correo", "Nombre", "Rol", "Sección", "CE abierto", "Última acción",
+                                      "Conectado desde", "Pestañas", "_ultimo"])
+    df["_inactivo"] = df["Estado"] != "🟢 Activo"
+    return df.sort_values(["_inactivo", "_ultimo"], ascending=[True, False]).drop(columns=["_ultimo", "_inactivo"])
+
+@st.fragment
+def panel_conectados():
+    """Botón desplegable (arriba a la derecha de Supervisión) con los correos conectados en este momento. El botón
+    «Actualizar» solo vuelve a dibujar este panel."""
+    df = conectados()
+    activos = int((df["Estado"] == "🟢 Activo").sum())
+    with st.popover(f"🟢 Conectados ahora: {len(df)}", use_container_width=True,
+                    help="Cuentas con la página abierta en este momento"):
+        st.markdown(f"**Usuarios conectados** · {activos} activo(s), {len(df) - activos} inactivo(s)")
+        if df.empty:
+            st.caption("No hay otras sesiones abiertas.")
+        else:
+            st.dataframe(df, hide_index=True, use_container_width=True,
+                         column_config={"Pestañas": st.column_config.NumberColumn(width="small")})
+        c1, c2 = st.columns([1, 2])
+        c1.button("🔄 Actualizar", key="act_conectados", use_container_width=True)
+        c2.caption(f"Actualizado a las {dt.datetime.now(ZONA_HORARIA):%H:%M:%S}.")
+        st.caption(f"🟢 Activo: hizo alguna acción en los últimos {MINUTOS_INACTIVO} min. 🟡 Inactivo: tiene la página "
+                   "abierta pero sin acciones recientes. Al cerrar la pestaña desaparece de la lista. «CE abierto»: el "
+                   "archivo de Indicadores cargado en la sección Revisión del CE. La lista se guarda solo en la memoria "
+                   "del servidor (no queda registro) y se vacía si la app se reinicia.")
+
 def orden_indicador(cod):
     """Clave de orden natural en texto: «C1.2» -> «001.002» (C1.2 antes de C1.10)."""
     return ".".join(f"{int(x):03d}" for x in re.findall(r"\d+", str(cod))) or "999"
@@ -5509,6 +5599,9 @@ def mostrar_supervision():
     """Tres pestañas: el registro de revisiones (antes y después), el análisis exhaustivo de la etapa inicial y el de
     la visita en campo. Solo se dibuja la pestaña abierta (cada análisis lee y calcula mucho)."""
     usar_etapa("inicial")
+    _, derecha = st.columns([3, 1])
+    with derecha:                                        # panel desplegable: correos conectados en este momento
+        panel_conectados()
     registro, analisis, campo = st.tabs(["📋 Registro de revisiones", f"🔎 {TITULO_ANALISIS}", f"🚗 {TITULO_CAMPO}"],
                                         key="pestana_supervision", on_change="rerun")
     if registro.open is not False:
@@ -7000,10 +7093,12 @@ def main():
     if es_supervisor():                     # pestaña extra solo para los correos de supervisión
         seccion = st.sidebar.radio("Sección", ["📄 Revisión del CE", "📊 Supervisión"], key="seccion")
         if seccion == "📊 Supervisión":
+            marcar_presencia(seccion="Supervisión", ce="")
             atender_salida()                # recordatorio al cerrar sesión / cerrar la página sin registrar
             mostrar_supervision()
             return
     libro, auto, nombre_auto = elegir_archivo()   # paso 3: indicadores (1) y autoevaluación (2)
+    marcar_presencia(seccion="Revisión del CE", ce=(libro or {}).get("centro", "") or "")   # panel «Conectados ahora»
     if not libro:
         atender_salida()
         return
