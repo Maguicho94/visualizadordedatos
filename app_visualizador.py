@@ -1174,7 +1174,6 @@ def aplicar_estilos():
       .veredicto.bien {{ background:#E2EFDA; color:#375623; }}
       .veredicto.mal {{ background:#FDECEC; color:#B42318; }}
       .veredicto ul {{ margin:4px 0 0 0; }}
-      .veredicto.validado {{ background:#F3E8FA; color:#6C3483; border-left:4px solid #8E44AD; }}
       .horario-total {{ background:{c['primario']}; color:white; border-radius:8px; padding:12px 16px;
                         font-size:1.05rem; margin:12px 0 18px; }}
       .horario-total span {{ font-size:0.85rem; color:{c['primario_claro']}; }}
@@ -1493,8 +1492,7 @@ def pedir_contrasena():
 # «w_tipo_revision» (opción del punto 3) también se borra: al volver al paso 3 con «Cambiar archivos», el punto 3 queda
 # sin marcar y el avatar vuelve a recordar «3. ¿Qué autoevaluación está revisando?».
 CLAVES_ARCHIVOS = ("libro", "auto", "auto_nombre", "_resultado_horarios", "_resumen_visto", "tipo_revision",
-                   "_registro_hecho", "_registro_pendiente", "_confirmar_salida", "_perfil_guardado", "w_tipo_revision",
-                   "_validadas", "_validacion_pendiente")
+                   "_registro_hecho", "_registro_pendiente", "_confirmar_salida", "_perfil_guardado", "w_tipo_revision")
 CLAVES_HORARIOS = ("_horario_director", "_horario_tge")   # ver fuente_horario (hoja C4.2)
 
 def claves_horario(clave):
@@ -2835,31 +2833,6 @@ def avatar_resumen():
                 f"mayor aclaración, consulte el enlace directo del archivo consolidado.<br>{boton}</div></div></div>",
                 unsafe_allow_html=True)
 
-def validadas():
-    """Hojas que el líder de calidad marcó «Mantener dato, validado por supervisión» en esta sesión (para este CE)."""
-    return st.session_state.setdefault("_validadas", set())
-
-def _cambiar_validacion(hoja, clave):
-    (validadas().add if st.session_state.get(clave) else validadas().discard)(hoja)
-    st.session_state["_validacion_pendiente"] = True     # hay un cambio que aún no se registra (ver panel_registro)
-
-def control_validacion(hoja):
-    """Casilla «Mantener dato, validado por supervisión» de una hoja con inconsistencias (solo en la revisión Corregida).
-    Se aplica al pulsar «💾 Registrar revisión corregida»: la hoja se guarda con ESTADO_VALIDADO."""
-    if (st.session_state.get("tipo_revision") or "Inicial") != "Corregida":
-        st.caption("«Mantener dato, validado por supervisión» está disponible al revisar la autoevaluación Corregida.")
-        return
-    clave = f"w_validar_{hoja}"
-    st.checkbox("Mantener dato, validado por supervisión", value=hoja in validadas(), key=clave,
-                on_change=_cambiar_validacion, args=(hoja, clave),
-                help="Márquelo si, después de revisar con el equipo directivo, el dato que no concuerda se mantiene porque "
-                     "supervisión lo validó. Se guarda al pulsar «💾 Registrar revisión corregida».")
-    if hoja in validadas():
-        st.markdown("<div class='veredicto validado'>🟣 <b style='display:inline'>Dato mantenido, validado por "
-                    "supervisión.</b> Al pulsar «💾 Registrar revisión corregida» en la barra lateral, esta hoja se guarda "
-                    "como «Validado por supervisión» (no como inconsistencia) y así se verá en el Registro de revisiones."
-                    "</div>", unsafe_allow_html=True)
-
 @st.dialog("Resumen de concordancia", width="large")
 def ventana_resumen(libro, estado, verif=None, comparacion=None, consolidado=None, auto=None):
     avatar_resumen()                            # junto al título: datos de Indicadores modificados → ver el Consolidado
@@ -2878,7 +2851,6 @@ def ventana_resumen(libro, estado, verif=None, comparacion=None, consolidado=Non
         st.markdown("**Hojas con inconsistencias que deben revisarse:**")
         for n in incorrectas:
             with st.expander(f"❌ {n} — {len(estado[n])} dato{'s' if len(estado[n]) != 1 else ''}"):
-                control_validacion(n)                          # «Mantener dato, validado por supervisión»
                 avatar_aviso_hoja(libro, n, comparacion)       # recordatorio de la categoría (AVISOS_RESUMEN)
                 st.markdown("\n".join(f"- {esc(p)}" for p in estado[n]))
                 cuadro = verificacion_resumen(verif, n, comparacion)   # qué dato está mal y cuál es el correcto
@@ -3092,8 +3064,6 @@ def dibujar_informe(libro, estado, verif, comparacion, consolidado=None, auto=No
         k_col = len(CABECERA_RESUMEN)
         for n in incorrectas:
             lz.texto(f"✖ {n} — {len(estado[n])} dato{'s' if len(estado[n]) != 1 else ''}", 21, "#B42318", True, despues=4)
-            if n in validadas() and st.session_state.get("tipo_revision") == "Corregida":
-                lz.texto("Dato mantenido, validado por supervisión.", 17, COLOR_VALIDADO, True, despues=4)
             for p in estado[n]:
                 lz.texto(f"•  {p}", 17, sangria=18, despues=2)
             cuadro = verificacion_resumen(verif, n, comparacion)
@@ -3524,11 +3494,6 @@ def mostrar_comparacion_horarios():
 # Nunca se borran filas: si un CE se registra otra vez con el mismo tipo, supervisión usa el más reciente.
 COLUMNAS_REGISTRO = ["registro_id", "fecha", "codigo_ce", "nombre_ce", "tipo_revision", "registrado_por",
                      "indicador", "hoja", "estado", "n_inconsistencias", "detalle"]
-# «Mantener dato, validado por supervisión» (Resumen de concordancia, revisión Corregida): el líder de calidad confirma que
-# el dato que no concuerda se mantiene. La hoja se registra con este estado en lugar de «Inconsistente": no cuenta como
-# pendiente y se pinta con COLOR_VALIDADO en los gráficos y tablas de Supervisión.
-ESTADO_VALIDADO = "Validado por supervisión"
-COLOR_VALIDADO = "#8E44AD"
 TIPOS_REVISION = {"Inicial": "Inicial: primera entrega del equipo directivo (puede tener inconsistencias)",
                   "Corregida": "Corregida: después de pedir al equipo directivo que solvente las inconsistencias"}
 ZONA_HORARIA = dt.timezone(dt.timedelta(hours=-6))     # El Salvador (UTC-6); el servidor usa UTC
@@ -3570,9 +3535,7 @@ def guardar_registro(filas):
     leer_registro.clear()
 
 def filas_registro(libro, auto, estado, tipo):
-    """Una fila por hoja comparada: Correcto / Inconsistente / Validado por supervisión (hojas marcadas en el resumen,
-    solo en la revisión Corregida), cuántos datos y cuáles."""
-    marcadas = validadas() if tipo == "Corregida" else set()
+    """Una fila por hoja comparada: Correcto / Inconsistente, cuántos datos y cuáles."""
     ahora = dt.datetime.now(ZONA_HORARIA)
     codigo = codigo_ce(libro)
     nombre = (auto or {}).get("nombre") or libro.get("centro", "").split("—")[-1].strip()
@@ -3583,9 +3546,8 @@ def filas_registro(libro, auto, estado, tipo):
         if hoja in estado:
             problemas = estado[hoja]
             filas.append([rid, f"{ahora:%Y-%m-%d %H:%M}", codigo, nombre, tipo, correo, codigo_de_hoja(hoja) or hoja,
-                          hoja, (ESTADO_VALIDADO if hoja in marcadas else "Inconsistente") if problemas else "Correcto",
-                          len(problemas), ((f"{ESTADO_VALIDADO} (se mantiene el dato): " if hoja in marcadas and problemas
-                                            else "") + " | ".join(problemas))[:4000]])
+                          hoja, "Inconsistente" if problemas else "Correcto", len(problemas),
+                          " | ".join(problemas)[:4000]])
     return filas
 
 def registro_previo(codigo, tipo):
@@ -3623,16 +3585,11 @@ def panel_registro(libro, auto, estado, codigo_ok, aviso):
             guardar_registro(filas)
             st.session_state["_registro_hecho"] = (tipo, filas[0][1])
             inconsistentes = sum(1 for f in filas if f[8] == "Inconsistente")
-            n_val = sum(1 for f in filas if f[8] == ESTADO_VALIDADO)
-            st.session_state["_validacion_pendiente"] = False
-            st.sidebar.success(f"Registrada: {len(filas)} indicadores, {inconsistentes} con inconsistencias"
-                               + (f", {n_val} validado{'s' if n_val != 1 else ''} por supervisión" if n_val else "") + ".")
+            st.sidebar.success(f"Registrada: {len(filas)} indicadores, {inconsistentes} con inconsistencias.")
         except Exception as e:
             st.sidebar.error(f"No se pudo registrar: {e}")
     hecho = st.session_state.get("_registro_hecho")
     previo = (hecho[1], "usted, en esta sesión") if hecho and hecho[0] == tipo else registro_previo(codigo_ce(libro), tipo)
-    if st.session_state.get("_validacion_pendiente"):    # marcó o desmarcó «validado por supervisión»: falta registrarlo
-        previo = None
     if previo:
         fecha, quien = previo
         st.sidebar.caption(f"✔ La revisión «{tipo}» de este CE ya está registrada ({fecha}). Si esa versión no presenta "
@@ -3659,7 +3616,7 @@ def panel_registro(libro, auto, estado, codigo_ok, aviso):
 # B.7 Pestaña de supervisión: analítica del antes (inicial) y el después (corregida) ----------
 SIMBOLO_RESULTADO = {"Correcto en ambas": "✅", "Resuelta": "❌→✅", "Persiste": "❌→❌", "Nueva inconsistencia": "✅→❌",
                      "Sin revisión corregida": "❌ (falta corregida)", "Correcto (sin revisión corregida)": "✅ (falta corregida)",
-                     "Sin revisión inicial": "(solo corregida)", ESTADO_VALIDADO: "🟣 validado por supervisión"}
+                     "Sin revisión inicial": "(solo corregida)"}
 
 def es_supervisor():
     correo = str(st.user.get("email", "") or "").strip().lower()
@@ -3784,8 +3741,6 @@ def resultado_par(r):
     ei, ec = r["estado_ini"], r["estado_cor"]
     if pd.isna(ec):
         return "Sin revisión corregida" if ei == "Inconsistente" else "Correcto (sin revisión corregida)"
-    if ec == ESTADO_VALIDADO:
-        return ESTADO_VALIDADO
     if pd.isna(ei):
         return "Sin revisión inicial"
     if ei == "Inconsistente":
@@ -3801,19 +3756,14 @@ def resumen_por_ce(ult, ad):
             ok = int((t["estado"] == "Correcto").sum())
             fila[f"Fecha {tipo.lower()}"] = t["fecha"].iloc[0] if len(t) else ""
             fila[f"Indicadores correctos ({tipo.lower()})"] = ok if len(t) else None
-            fila[f"Indicadores con inconsistencia ({tipo.lower()})"] = (int((t["estado"] == "Inconsistente").sum())
-                                                                       if len(t) else None)
-            if tipo == "Corregida":
-                fila["Indicadores validados por supervisión (corregida)"] = (
-                    int((t["estado"] == ESTADO_VALIDADO).sum()) if len(t) else None)
+            fila[f"Indicadores con inconsistencia ({tipo.lower()})"] = int(len(t) - ok) if len(t) else None
             fila[f"% correctos ({tipo.lower()})"] = round(100 * ok / len(t), 1) if len(t) else None
         r = ad[ad["codigo_ce"] == cod]["resultado"]
-        for clave in ("Resuelta", "Persiste", "Nueva inconsistencia", ESTADO_VALIDADO):
-            fila[{"Resuelta": "Resueltas", "Persiste": "Persisten", "Nueva inconsistencia": "Nuevas",
-                  ESTADO_VALIDADO: "Validadas por supervisión"}[clave]] = int((r == clave).sum())
+        for clave in ("Resuelta", "Persiste", "Nueva inconsistencia"):
+            fila[{"Resuelta": "Resueltas", "Persiste": "Persisten", "Nueva inconsistencia": "Nuevas"}[clave]] = int((r == clave).sum())
         filas.append(fila)
     df = pd.DataFrame(filas)
-    for col in [c for c in df.columns if c.startswith("Indicadores ")]:   # incluye «validados por supervisión»
+    for col in [c for c in df.columns if c.startswith("Indicadores ")]:
         df[col] = df[col].astype("Int64")                 # conteos sin decimales aunque falte una revisión
     if len(df):
         df.insert(2, COL_SITUACION, df["Código CE"].map(situacion_por_ce(ad)))
@@ -3834,8 +3784,7 @@ def resumen_por_indicador(ult, ad):
             fila[f"CE con inconsistencia ({tipo.lower()})"] = mal
             fila[f"% CE con inconsistencia ({tipo.lower()})"] = round(100 * mal / n, 1) if n else None
         fila.update({"Resueltas": int((r == "Resuelta").sum()), "Persisten": int((r == "Persiste").sum()),
-                     "Nuevas": int((r == "Nueva inconsistencia").sum()),
-                     "CE validados por supervisión": int((r == ESTADO_VALIDADO).sum())})
+                     "Nuevas": int((r == "Nueva inconsistencia").sum())})
         filas.append(fila)
     return pd.DataFrame(filas)
 
@@ -3934,15 +3883,14 @@ def matriz_mapa(parte, orden):
 
 LEYENDA_MAPA_EXCEL = pd.DataFrame({
     "Resultado": ["Correcto en ambas", "Resuelta", "Correcto (sin revisión corregida)", "Persiste",
-                  "Nueva inconsistencia", "Sin revisión corregida", "Sin revisión inicial", ESTADO_VALIDADO],
+                  "Nueva inconsistencia", "Sin revisión corregida", "Sin revisión inicial"],
     "Significado": ["Sin inconsistencias en la inicial ni en la corregida.",
                     "Inconsistente en la inicial y correcto en la corregida.",
                     "Correcto en la inicial; aún no se registra la corregida.",
                     "Inconsistente en la inicial y en la corregida (pendiente).",
                     "Correcto en la inicial e inconsistente en la corregida (pendiente).",
                     "Inconsistente en la inicial; aún no se registra la corregida (pendiente).",
-                    "Solo existe la revisión corregida.",
-                    "Inconsistente, pero el líder de calidad mantuvo el dato porque supervisión lo validó (no es pendiente)."]})
+                    "Solo existe la revisión corregida."]})
 
 def mostrar_mapas_por_situacion(alt, t, orden, clave, notas, detalle, nombre_excel, tooltip_extra=()):
     """Cifras y barra por situación del CE y un mapa de calor por situación (el primero abierto), cada uno con su
@@ -4110,7 +4058,7 @@ ESTADOS_AVANCE = {"Inicial y corregida": "#1F4E79", "Solo inicial (falta corregi
 # Resultados que siguen pendientes de solución (para el mapa de calor).
 PENDIENTES = {"Persiste": "#B42318", "Nueva inconsistencia": "#ED7D31", "Sin revisión corregida": "#F1A9A0"}
 ALTO_FILA_MAPA = 22                                   # px por CE en el mapa (las etiquetas y la leyenda van aparte)
-COLORES_MAPA = {"Correcto en ambas": "#A9D08E", "Resuelta": "#548235", ESTADO_VALIDADO: COLOR_VALIDADO, "Correcto (sin revisión corregida)": "#E2EFDA",
+COLORES_MAPA = {"Correcto en ambas": "#A9D08E", "Resuelta": "#548235", "Correcto (sin revisión corregida)": "#E2EFDA",
                 **PENDIENTES, "Sin revisión inicial": "#BFBFBF"}
 
 def consolidado_de_secrets():
@@ -4190,7 +4138,7 @@ def inconsistencias_por_ce(ad):
     """Una fila por CE: qué indicadores quedaron inconsistentes en la inicial y en la corregida, y el resultado.
     Ordenada de más a menos pendientes (los de la corregida si existe; si no, los de la inicial)."""
     cols = ["Código CE", "Centro escolar", COL_LISTA["Inicial"], COL_N["Inicial"], COL_LISTA["Corregida"],
-            COL_N["Corregida"], "Resueltos", "Persisten", "Nuevos", "Indicadores validados por supervisión"]
+            COL_N["Corregida"], "Resueltos", "Persisten", "Nuevos"]
     filas = []
     for cod, g in ad.groupby("codigo_ce"):
         g = g.sort_values("indicador", key=lambda s: s.map(orden_indicador))
@@ -4203,8 +4151,7 @@ def inconsistencias_por_ce(ad):
             fila[COL_N[tipo]] = len(mal) if hay else None
         r = g["resultado"]
         fila.update({"Resueltos": int((r == "Resuelta").sum()), "Persisten": int((r == "Persiste").sum()),
-                     "Nuevos": int((r == "Nueva inconsistencia").sum()),
-                     "Indicadores validados por supervisión": ", ".join(g.loc[r == ESTADO_VALIDADO, "indicador"]) or "—"})
+                     "Nuevos": int((r == "Nueva inconsistencia").sum())})
         filas.append(fila)
     df = pd.DataFrame(filas, columns=cols)
     for c in COL_N.values():
@@ -4248,20 +4195,13 @@ def grafico_por_indicador(alt, por_ind, orden):
                            "Con revisión": int(f[f"CE con revisión {tipo.lower()}"]),
                            "%": f[f"% CE con inconsistencia ({tipo.lower()})"]}
                           for _, f in por_ind.iterrows() for tipo in COLORES_REVISION])
-    if "CE validados por supervisión" in por_ind and por_ind["CE validados por supervisión"].sum():
-        largo = pd.concat([largo, pd.DataFrame([{"Indicador": f["Indicador"], "Revisión": ESTADO_VALIDADO,
-                                                 "CE": int(f["CE validados por supervisión"]),
-                                                 "Con revisión": int(f["CE con revisión corregida"])}
-                                                for _, f in por_ind.iterrows()])], ignore_index=True)
-    series = {**COLORES_REVISION, ESTADO_VALIDADO: COLOR_VALIDADO}
     return alt.Chart(largo).mark_bar().encode(
         x=alt.X("Indicador:N", sort=orden, title=None, axis=alt.Axis(labelAngle=-45)),
-        xOffset=alt.XOffset("Revisión:N", sort=list(series)),
+        xOffset=alt.XOffset("Revisión:N", sort=list(COLORES_REVISION)),
         y=alt.Y("CE:Q", title="CE con inconsistencia", axis=alt.Axis(tickMinStep=1, format="d")),
         color=alt.Color("Revisión:N", title=None, legend=alt.Legend(orient="bottom"),
-                        scale=alt.Scale(domain=[s for s in series if s in set(largo["Revisión"])],
-                                        range=[c for s, c in series.items() if s in set(largo["Revisión"])])),
-        tooltip=["Indicador", "Revisión", alt.Tooltip("CE:Q", title="CE"),
+                        scale=alt.Scale(domain=list(COLORES_REVISION), range=list(COLORES_REVISION.values()))),
+        tooltip=["Indicador", "Revisión", alt.Tooltip("CE:Q", title="CE con inconsistencia"),
                  alt.Tooltip("Con revisión:Q", title="CE con esta revisión registrada"),
                  alt.Tooltip("%:Q", title="% de CE con inconsistencia", format=".1f")]
     ).properties(height=280)
@@ -4337,12 +4277,6 @@ los horarios antes de registrar. Los datos sin referencia para comparar no cuent
 Director (los cuatro de C6.2 Equipos operativos, el seguimiento documentado de C5.6 y los estudiantes registrados en
 SIGES de C4.1) no se comparan: cualquier dato
 escrito es válido, y en C6.2 solo cuenta como inconsistencia dejarlo en blanco.
-
-**Validado por supervisión (🟣 morado).** En la revisión **Corregida**, si el líder de calidad marca en el «Resumen de
-concordancia» la casilla **«Mantener dato, validado por supervisión»** de una hoja con inconsistencias y luego pulsa
-«💾 Registrar revisión corregida», esa hoja se guarda como **«Validado por supervisión»**: el dato que no concuerda se
-mantiene porque supervisión lo confirmó. No cuenta como inconsistencia ni como pendiente (el CE puede quedar
-«Solventado») y su detalle empieza con «Validado por supervisión (se mantiene el dato)».
 
 **¿Qué se muestra?**
 - **Avance del registro:** los CE del consolidado según tengan revisión inicial, corregida, ambas o ninguna.
@@ -4596,9 +4530,6 @@ Las otras cuatro cifras comparan, para cada par CE–indicador, la revisión ini
 | ❌ Persisten | Inconsistente | Inconsistente | El error sigue. |
 | ⚠️ Nuevas | Correcto | Inconsistente | Apareció un error al corregir. |
 | ⏳ Sin corregida | Inconsistente | No registrada | Falta registrar la corregida. |
-| 🟣 Validadas por supervisión | Cualquiera | Validado por supervisión | El dato no concuerda, pero supervisión lo validó y se mantiene. |
-
-Las validadas no cuentan como «Correcto» en el % de indicadores correctos, pero tampoco como pendientes.
 
 **Cuándo un indicador es «Inconsistente»**
 Si al menos un dato de interés no coincide entre la autoevaluación, el archivo de Indicadores y el consolidado. Hay
@@ -4657,8 +4588,6 @@ Una fila por CE con **qué indicadores** quedaron inconsistentes en cada revisi�
   - «Ninguno» = todos los indicadores de esa revisión quedaron correctos.
   - «Falta inicial» / «Falta corregida» = esa revisión aún no se registra.
 - **N.º inconsistentes (inicial / corregida):** cuántos indicadores son.
-- **Indicadores validados por supervisión:** indicadores que en la corregida se mantuvieron porque supervisión validó el
-  dato; no cuentan como inconsistentes.
 - **Resueltos:** inconsistentes en la inicial y correctos en la corregida.
 - **Persisten:** inconsistentes en ambas.
 - **Nuevos:** correctos en la inicial e inconsistentes en la corregida.
@@ -4717,9 +4646,8 @@ Un cuadro por cada **CE (filas)** e **indicador (columnas)**, pintado según el 
 | Naranja | Nueva inconsistencia | Correcto en la inicial, inconsistente en la corregida. |
 | Rosado | Sin revisión corregida | Inconsistente en la inicial; falta la corregida. |
 | Gris | Sin revisión inicial | Solo existe la corregida. |
-| Morado | Validado por supervisión | El dato no concuerda, pero el líder de calidad lo mantuvo porque supervisión lo validó. |
 
-Rojo, naranja y rosado son los **pendientes**; el morado no es pendiente.
+Rojo, naranja y rosado son los **pendientes**.
 
 **Orden**
 Dentro de cada mapa, los CE van de más a menos pendientes. Ejemplo: en el mapa «❌ Con inconsistencias después de la
@@ -4828,7 +4756,6 @@ corrección, ⏳ sin revisión corregida, ✅ solventado, ✅ correcto desde la 
 | ❌ (falta corregida) | Inconsistente en la inicial; falta la corregida. |
 | ✅ (falta corregida) | Correcto en la inicial; falta la corregida. |
 | (solo corregida) | Falta la revisión inicial. |
-| 🟣 validado por supervisión | En la corregida se mantuvo el dato porque supervisión lo validó (no es pendiente). |
 | Celda vacía | Ese indicador no se registró para el CE. |
 
 **Cómo usarla**
@@ -4845,7 +4772,6 @@ agrupadas por ella.
 - **Fecha:** cuándo se registró.
 - **Indicadores correctos:** cuántos quedaron «Correcto».
 - **Indicadores con inconsistencia:** cuántos quedaron «Inconsistente».
-- **Indicadores validados por supervisión (solo corregida):** cuántos se mantuvieron porque supervisión validó el dato.
 - **% correctos:** correctos ÷ indicadores registrados × 100.
 
 Si una revisión no existe, sus columnas quedan vacías.
@@ -4886,10 +4812,8 @@ La tabla más completa: una fila por CE e indicador con todo el antes y después
 
 **Columnas**
 - **Código CE, Centro escolar, Situación del CE, Indicador.** Las filas van agrupadas por la situación del CE.
-- **Estado inicial / Estado corregida:** «Correcto», «Inconsistente» o «Validado por supervisión» (vacío si esa
-  revisión no existe).
-- **Resultado:** Correcto en ambas, Resuelta, Persiste, Nueva inconsistencia, Sin revisión corregida, Validado por
-  supervisión (en morado), etc.
+- **Estado inicial / Estado corregida:** «Correcto» o «Inconsistente» (vacío si esa revisión no existe).
+- **Resultado:** Correcto en ambas, Resuelta, Persiste, Nueva inconsistencia, Sin revisión corregida, etc.
 - **Datos inconsistentes (inicial / corregida):** cuántos datos de interés de ese indicador no coincidieron.
 - **Fecha** y **Registrado por** (correo) de cada revisión.
 - **Detalle inicial / corregida:** qué dato no coincidió y con qué valores. Ejemplo: «Corregir en la autoevaluación
@@ -5866,14 +5790,13 @@ def mostrar_registro_revisiones():
     ini, cor = ult[ult["tipo_revision"] == "Inicial"], ult[ult["tipo_revision"] == "Corregida"]
     pct = lambda t: f"{100 * (t['estado'] == 'Correcto').mean():.0f} %" if len(t) else "—"
     r = ad["resultado"].value_counts()
-    k = st.container(key="cifras_ajuste_clave").columns(7)   # textos completos, sin «…» (ver B.1)
+    k = st.container(key="cifras_ajuste_clave").columns(6)   # textos completos, sin «…» (ver B.1)
     k[0].metric("Indicadores correctos (inicial)", pct(ini))
     k[1].metric("Indicadores correctos (corregida)", pct(cor))
     k[2].metric("✅ Resueltas", int(r.get("Resuelta", 0)))
     k[3].metric("❌ Persisten", int(r.get("Persiste", 0)))
     k[4].metric("⚠️ Nuevas", int(r.get("Nueva inconsistencia", 0)))
     k[5].metric("⏳ Sin corregida", int(r.get("Sin revisión corregida", 0)))
-    k[6].metric("🟣 Validadas por supervisión", int(r.get(ESTADO_VALIDADO, 0)))
     explicacion("reg_clave")
 
     orden = sorted(ult["indicador"].unique(), key=orden_indicador)
@@ -6414,15 +6337,13 @@ def consistencia_inicial(tipo="Inicial", cual="primera"):
         return {}, pd.DataFrame(), pd.DataFrame()
     primeros = ini.groupby("codigo_ce")["registro_id"].agg("min" if cual == "primera" else "max")   # termina en fecha y hora
     ini = ini[ini["registro_id"].isin(primeros.values)]
-    ok = ini["estado"].isin(["Correcto", ESTADO_VALIDADO])         # validado por supervisión = dato aceptado
-    por_ce = (ini.assign(ok=ok).groupby("codigo_ce")["ok"].mean() * 100).round(1)
-    por_ind = (ini.assign(ok=ok).groupby("indicador")
+    por_ce = (ini.assign(ok=ini["estado"] == "Correcto").groupby("codigo_ce")["ok"].mean() * 100).round(1)
+    por_ind = (ini.assign(ok=ini["estado"] == "Correcto").groupby("indicador")
                .agg(CE=("codigo_ce", "nunique"), pct=("ok", "mean")).reset_index())
     por_ind["% de CE con datos consistentes"] = (por_ind.pop("pct") * 100).round(1)
     detalle = pd.DataFrame({"Código CE": ini["codigo_ce"].astype(str), "Centro escolar": ini["nombre_ce"],
                             "Subcategoría": ini["indicador"],
-                            "Consistencia": ini["estado"].where(ini["estado"].isin(["Correcto", ESTADO_VALIDADO]),
-                                                                "Inconsistente")})
+                            "Consistencia": ini["estado"].where(ini["estado"] == "Correcto", "Inconsistente")})
     return (por_ce.to_dict(), por_ind.rename(columns={"indicador": "Subcategoría", "CE": "CE revisados"}),
             detalle.drop_duplicates(["Código CE", "Subcategoría"]))
 
@@ -6505,33 +6426,13 @@ def colorear_resultados(ws):
     """Excel de los mapas de calor: pinta cada celda con un resultado del antes y después («Resuelta», «Persiste», …)
     con el color que tiene en el mapa."""
     from openpyxl.styles import Font, PatternFill
-    oscuros = {"Resuelta", "Persiste", "Nueva inconsistencia", ESTADO_VALIDADO}
+    oscuros = {"Resuelta", "Persiste", "Nueva inconsistencia"}
     for fila in ws.iter_rows(min_row=2):
         for celda in fila:
             color = COLORES_MAPA.get(celda.value) if isinstance(celda.value, str) else None
             if color:
                 celda.fill = PatternFill("solid", fgColor=color.lstrip("#"))
                 celda.font = Font(bold=celda.value in oscuros, color="FFFFFF" if celda.value in oscuros else "1E2A38")
-
-def es_validado(valor):
-    """True si la celda indica «Validado por supervisión» (estado, resultado o símbolo de la matriz)."""
-    return isinstance(valor, str) and ESTADO_VALIDADO.lower() in valor.lower() and len(valor) < 60
-
-def colorear_validado(ws):
-    """Excel: pinta en morado las celdas que dicen «Validado por supervisión»."""
-    from openpyxl.styles import Font, PatternFill
-    for fila in ws.iter_rows(min_row=2):
-        for celda in fila:
-            if es_validado(celda.value):
-                celda.fill = PatternFill("solid", fgColor=COLOR_VALIDADO.lstrip("#"))
-                celda.font = Font(bold=True, color="FFFFFF")
-
-def estilo_validado(df):
-    """Tabla en pantalla: las celdas «Validado por supervisión» en morado (solo si hay alguna)."""
-    if df is None or df.empty or not df.astype(str).map(es_validado).any().any():
-        return df
-    return df.style.map(lambda v: f"background-color:{COLOR_VALIDADO}; color:white; font-weight:bold"
-                        if es_validado(v) else "")
 
 def excel_analisis(hojas, resultados=False):
     """Libro Excel con una hoja por tabla del análisis (encabezados en azul, anchos legibles). Con resultados=True,
@@ -6555,7 +6456,6 @@ def excel_analisis(hojas, resultados=False):
             colorear_situacion(ws)                             # tablas de Supervisión con «Situación del CE»
             if resultados:
                 colorear_resultados(ws)
-            colorear_validado(ws)                              # «validado por supervisión» en morado
     return buf.getvalue()
 
 MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -6564,7 +6464,7 @@ def tabla_xlsx(df, nombre, clave, donde=st, **opciones):
     """Tabla con un botón para descargarla en Excel (.xlsx). El botón de descarga CSV de la barra de la tabla se
     oculta con CSS (contenedores «xlsx_…», ver B.1) para que la única descarga sea en Excel."""
     with donde.container(key=f"xlsx_{clave}"):
-        st.dataframe(estilo_validado(df), hide_index=True, use_container_width=True, **opciones)
+        st.dataframe(df, hide_index=True, use_container_width=True, **opciones)
         st.download_button("Descargar tabla en Excel (.xlsx)", excel_analisis({nombre: df}),
                            f"{nombre}_{dt.datetime.now(ZONA_HORARIA):%Y%m%d_%H%M}.xlsx", MIME_XLSX,
                            icon=":material/download:", key=f"dl_{clave}", on_click="ignore")
@@ -6934,8 +6834,7 @@ def mostrar_analisis_exhaustivo(etapa="inicial"):
                                      for t in (a_l, b_l, m_l, c_l, f_l, f2_l)]
     if (grupo or lider) and len(det_cons):
         det_cons = det_cons[det_cons["Código CE"].isin(codigos)]
-        por_ind_cons = (det_cons.assign(ok=det_cons["Consistencia"].isin(["Correcto", ESTADO_VALIDADO]))
-                        .groupby("Subcategoría")
+        por_ind_cons = (det_cons.assign(ok=det_cons["Consistencia"] == "Correcto").groupby("Subcategoría")
                         .agg(**{"CE revisados": ("Código CE", "nunique"), "pct": ("ok", "mean")}).reset_index())
         por_ind_cons["% de CE con datos consistentes"] = (por_ind_cons.pop("pct") * 100).round(1)
     con = ce[ce["Índice de efectividad"].notna()]
@@ -7113,7 +7012,7 @@ def mostrar_analisis_exhaustivo(etapa="inicial"):
                              "y líderes de calidad)", expanded=True):
                 st.caption(T("Según la primera revisión inicial registrada de cada CE en «Registro de revisiones»."))
                 dc = det_cons[det_cons["Subcategoría"].isin(pc["Subcategoría"])]
-                cuadros_ce_por_categoria(dc, ce, "Consistencia", ["Correcto", ESTADO_VALIDADO, "Inconsistente"],
+                cuadros_ce_por_categoria(dc, ce, "Consistencia", ["Correcto", "Inconsistente"],
                                          sorted(pc["Subcategoría"], key=orden_indicador), "m_consistencia", ayuda="cu_consistencia",
                                          etiqueta="resultado de consistencia (correcto o inconsistente)")
         else:
