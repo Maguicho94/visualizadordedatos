@@ -3734,7 +3734,7 @@ def mostrar_mapas_por_situacion(alt, t, orden, clave, notas, detalle, nombre_exc
         y=alt.Y("x:N", axis=None), order=alt.Order("orden:Q"),
         color=alt.Color(f"{COL_SITUACION}:N", title=None, legend=alt.Legend(orient="bottom", columns=2, labelLimit=400),
                         scale=alt.Scale(domain=list(SITUACIONES_CE), range=[v[1] for v in SITUACIONES_CE.values()])),
-        tooltip=[COL_SITUACION, "CE"]).properties(height=90), use_container_width=True)
+        tooltip=[COL_SITUACION, "CE"]).properties(height=90), use_container_width=True, key=f"barra_{clave}")
     st.caption("Cada CE aparece en un solo mapa, según su situación. Ábralos para ver qué indicadores siguen pendientes; "
                "cada mapa se descarga en Excel con el botón que tiene debajo.")
     for i, (s, (icono, _, _, corto)) in enumerate(SITUACIONES_CE.items()):
@@ -3742,7 +3742,8 @@ def mostrar_mapas_por_situacion(alt, t, orden, clave, notas, detalle, nombre_exc
         if parte.empty:
             continue
         with st.expander(f"{icono} {s} · {parte['codigo_ce'].nunique()} CE", expanded=i == 0):
-            st.altair_chart(mapa_ce_indicador(alt, parte, orden, tooltip_extra), use_container_width=True)
+            st.altair_chart(mapa_ce_indicador(alt, parte, orden, tooltip_extra), use_container_width=True,
+                            key=f"mapa_{clave}_{i}")
             st.caption(notas[i] + " Ordenado de más a menos pendientes.")
             st.download_button(
                 "Descargar este mapa en Excel (.xlsx)",
@@ -3757,23 +3758,39 @@ NOTAS_MAPA_REGISTRO = [
     "Aún falta registrar su revisión corregida; los cuadros rosados son las inconsistencias de la inicial por corregir.",
     "Registraron la revisión corregida y ya no tienen indicadores inconsistentes: verde oscuro = resuelto en la corregida.",
     "Sin inconsistencias en la revisión inicial; aún no registran la corregida."]
-NOTAS_MAPA_TEXTOS = [
-    "Estos CE ya registraron la revisión corregida, pero en la versión guardada aún faltan textos o la prioridad (rojo "
-    "«Persiste» o naranja «Nueva inconsistencia»): son los que necesitan acompañamiento.",
-    "Aún falta registrar su revisión corregida; los cuadros rosados son los textos o prioridades que faltaban en la inicial.",
-    "Registraron la revisión corregida y ya tienen completos los textos y prioridades: verde oscuro = completado en la "
-    "corregida.",
-    "La C Matriz, F.1 y F.2 estaban completas en la revisión inicial; aún no registran la corregida."]
+def notas_mapa_textos(que, hoja):
+    """Texto bajo cada mapa (uno por situación) del mapa de textos de una hoja de la autoevaluación."""
+    return [f"Estos CE ya registraron la revisión corregida, pero en la versión guardada aún falta {que} (rojo "
+            "«Persiste» o naranja «Nueva inconsistencia»): son los que necesitan acompañamiento.",
+            f"Aún falta registrar su revisión corregida; los cuadros rosados son las subcategorías de {hoja} que tenían "
+            "campos vacíos en la inicial.",
+            f"Registraron la revisión corregida y ya tienen completa {hoja}: verde oscuro = completado en la corregida.",
+            f"{hoja[0].upper() + hoja[1:]} estaba completa en la revisión inicial; aún no registran la corregida."]
+
+# El mapa de textos se muestra en dos partes separadas: C Matriz y F Análisis (F.1 y F.2). Cada parte tiene su propia
+# situación del CE, sus propios mapas y su propia descarga en Excel. «secciones» = secciones del perfil de llenado.
+PARTES_TEXTOS = {
+    "C": {"titulo": "Parte 1 · C Matriz: evidencia y prioridad en el plan (subcategorías en nivel 1 y 2)",
+          "color": "#1F4E79", "secciones": ("C",), "clave": "mapa_textos_c", "excel": "mapa_textos_C_Matriz",
+          "sin_oblig": "ninguna subcategoría en nivel 1 o 2 en la C Matriz",
+          "notas": notas_mapa_textos("la evidencia o la prioridad (Sí/No) de la C Matriz", "la C Matriz")},
+    "F": {"titulo": "Parte 2 · F Análisis: F.1 Brechas priorizadas (causa y acciones) y F.2 Buenas prácticas (práctica "
+                    "y cómo se sostiene)",
+          "color": "#7030A0", "secciones": ("F", "F2"), "clave": "mapa_textos_f", "excel": "mapa_textos_F_Analisis",
+          "sin_oblig": "ninguna brecha en F.1 ni buena práctica en F.2",
+          "notas": notas_mapa_textos("algún texto de F.1 o F.2 en F Análisis", "la hoja F Análisis")},
+}
 
 # Mapa de C Matriz y F Análisis (textos y prioridades que el equipo directivo debe completar, ver A.6e): se calcula con
 # el perfil de llenado de la versión GUARDADA de cada revisión (la autoevaluación cargada al pulsar «💾 Registrar
 # revisión …»; si se registró varias veces, la del registro más reciente), igual que el registro de revisiones.
-def faltantes_perfil(perfil):
+def faltantes_perfil(perfil, secciones=("C", "F", "F2")):
     """{subcategoría: [campos que faltan]} de un perfil de llenado, con los criterios de «Revisión del CE»:
     C Matriz en nivel 1 o 2 → «Evidencia y razón del nivel» y prioridad Sí/No; F.1 → causa principal y posibles
     acciones; F.2 → práctica y cómo se sostiene. Solo aparecen las subcategorías con algún campo obligatorio
-    (lista vacía = completa)."""
+    (lista vacía = completa). «secciones» limita la revisión a C (C Matriz) o a F y F2 (F Análisis)."""
     res = {}
+    perfil = {k: v for k, v in perfil.items() if k in secciones}
     for sc, v in (perfil.get("C") or {}).items():
         try:
             if es_numero(v[0]) and int(v[0]) in (1, 2):
@@ -3800,9 +3817,10 @@ def faltantes_perfil(perfil):
                 f.append("F.2: cómo se sostiene sin acompañamiento")
     return res
 
-def antes_despues_textos(codigos=None):
-    """(antes y después de C Matriz y F Análisis por CE y subcategoría, CE con perfil sin campos obligatorios, CE
-    registrados sin perfil guardado). Mismas columnas que antes_despues (estado_ini/cor, detalle = campos que faltan)."""
+def antes_despues_textos(codigos=None, secciones=("C", "F", "F2")):
+    """(antes y después de C Matriz y/o F Análisis por CE y subcategoría, CE con perfil sin campos obligatorios, CE
+    registrados sin perfil guardado). Mismas columnas que antes_despues (estado_ini/cor, detalle = campos que faltan).
+    «secciones» = ("C",) para la C Matriz o ("F", "F2") para F Análisis (ver PARTES_TEXTOS)."""
     comp = leer_completitud()
     filas, con_perfil, sin_oblig = {}, {"ini": set(), "cor": set()}, set()
     for tipo, suf in (("Inicial", "ini"), ("Corregida", "cor")):
@@ -3810,7 +3828,7 @@ def antes_despues_textos(codigos=None):
             if codigos is not None and cod not in codigos:
                 continue
             con_perfil[suf].add(cod)
-            falt = faltantes_perfil(pf.get("perfil") or {})
+            falt = faltantes_perfil(pf.get("perfil") or {}, secciones)
             if not falt:
                 sin_oblig.add(cod)
             for sc, lista in falt.items():
@@ -4099,8 +4117,11 @@ escrito es válido, y en C6.2 solo cuenta como inconsistencia dejarlo en blanco.
 - **Mapa por CE e indicador:** un mapa separado por cada situación, con un cuadro por CE e indicador pintado según su
   resultado y ordenado de más a menos pendientes. Cada mapa se descarga en Excel.
 - **Mapa de textos y prioridades (C Matriz y F Análisis):** los mismos mapas por situación, pero con los textos y la
-  prioridad que exige el instrumento: evidencia y prioridad (Sí/No) en las subcategorías de nivel 1 y 2 de la C Matriz,
-  causa y acciones en F.1, y práctica y «cómo se sostiene» en F.2. Se usa la autoevaluación que estaba cargada al
+  prioridad que exige el instrumento, en dos partes separadas:
+  - **Parte 1 · C Matriz:** evidencia y prioridad (Sí/No) en las subcategorías de nivel 1 y 2;
+  - **Parte 2 · F Análisis:** causa y acciones en F.1, y práctica y «cómo se sostiene» en F.2.
+
+  Cada parte tiene su propia situación del CE, sus mapas y su Excel. Se usa la autoevaluación que estaba cargada al
   registrar cada revisión.
 - **Resumen por indicador:** el % de CE con inconsistencia se calcula solo sobre los CE que ya tienen esa revisión
   registrada.
@@ -4470,6 +4491,19 @@ Los mismos mapas de calor por situación, pero con los **textos y prioridades** 
 la autoevaluación (la revisión «📝 Textos y prioridades» de «Revisión del CE»). Cada cuadro es un **CE (fila)** y una
 **subcategoría (columna)**.
 
+**Dos partes separadas**
+Para distinguir dónde está la inconsistencia, los resultados se muestran en dos partes independientes:
+
+| Parte | Hoja | Qué revisa |
+|---|---|---|
+| Parte 1 · C Matriz (franja azul) | C Matriz | Evidencia y prioridad (Sí/No) de las subcategorías en nivel 1 y 2. |
+| Parte 2 · F Análisis (franja morada) | F Análisis | F.1 (causa y acciones de cada brecha) y F.2 (práctica y «cómo se sostiene» de cada buena práctica). |
+
+Cada parte tiene sus propias cifras por situación, sus propios mapas y su propia descarga en Excel. Por eso un mismo CE
+puede estar en situaciones distintas en cada parte. Ejemplo: un CE que completó la C Matriz en la corregida, pero dejó
+vacías las causas de F.1, queda «✅ Solventado» en la Parte 1 y «❌ Con inconsistencias después de la corrección» en la
+Parte 2.
+
 **Qué se exige en cada subcategoría**
 
 | Hoja de la autoevaluación | Cuándo se exige | Qué debe estar escrito o elegido |
@@ -4490,28 +4524,31 @@ El perfil se guarda solo al cargar el archivo en «Revisión del CE»; no se gua
 **Colores y situación del CE**
 Los mismos de los mapas de arriba: rojo «Persiste» y naranja «Nueva inconsistencia» = faltan textos en la corregida;
 rosado = faltaban en la inicial y aún no hay corregida; verde oscuro «Resuelta» = se completaron en la corregida. Cada CE
-queda en una sola situación:
+queda en una sola situación dentro de cada parte:
 
 | Situación | Cuándo |
 |---|---|
-| ❌ Con inconsistencias después de la corrección | En la corregida guardada aún falta algún texto o prioridad. |
-| ⏳ Sin revisión corregida | Faltaban textos en la inicial y aún no se registra la corregida. |
-| ✅ Solventado | En la corregida guardada están completos todos los textos y prioridades. |
-| ✅ Correcto desde la inicial | La inicial ya estaba completa; falta registrar la corregida. |
+| ❌ Con inconsistencias después de la corrección | En la corregida guardada aún falta algún texto o prioridad de esa hoja. |
+| ⏳ Sin revisión corregida | Faltaban textos de esa hoja en la inicial y aún no se registra la corregida. |
+| ✅ Solventado | En la corregida guardada esa hoja tiene completos todos sus textos y prioridades. |
+| ✅ Correcto desde la inicial | Esa hoja ya estaba completa en la inicial; falta registrar la corregida. |
 
 Ejemplo: un CE con C3.1 en nivel 1 y la evidencia vacía en la inicial, que en la corregida ya la escribió, muestra C3.1 en
-verde oscuro («Resuelta»). Si en la corregida sigue vacía, se ve en rojo («Persiste») y el CE queda en el mapa ❌.
+verde oscuro («Resuelta») en la Parte 1. Si en la corregida sigue vacía, se ve en rojo («Persiste») y el CE queda en el
+mapa ❌ de la Parte 1.
 
 **Qué CE no aparecen**
-- Los que no tienen ninguna subcategoría que pida textos (ninguna en nivel 1, 2 ni 4).
-- Los registrados antes de que la página guardara el perfil de llenado.
+- En la Parte 1, los que no tienen ninguna subcategoría en nivel 1 o 2 en la C Matriz.
+- En la Parte 2, los que no tienen brechas en F.1 ni buenas prácticas en F.2.
+- En ambas, los registrados antes de que la página guardara el perfil de llenado.
 
-Debajo de los mapas se indica cuántos son.
+Debajo de los mapas de cada parte se indica cuántos son.
 
 **Cómo usarlo**
 - Pase el cursor sobre un cuadro para ver **qué campos faltan** en la inicial y en la corregida, y quién registró cada
   revisión.
-- Cada mapa se descarga en Excel con el botón que tiene debajo:
+- Cada mapa se descarga en Excel con el botón que tiene debajo (el nombre del archivo indica la parte: «C_Matriz» o
+  «F_Analisis»):
   - hoja «Mapa»: CE × subcategoría, con los colores del mapa;
   - hoja «Detalle»: una fila por CE y subcategoría, con los campos que faltan en cada revisión;
   - hoja «Leyenda».
@@ -5633,28 +5670,31 @@ def mostrar_registro_revisiones():
     st.markdown("<div class='interes-titulo'>Mapa por CE y subcategoría: textos y prioridades de la C Matriz y F "
                 "Análisis</div>", unsafe_allow_html=True)
     explicacion("reg_mapa_textos")
-    try:
-        ad_t, n_sin_oblig, n_sin_perfil = antes_despues_textos(set(ult["codigo_ce"]))
-    except Exception as e:
-        st.caption(f"No se pudieron leer los perfiles de llenado guardados (pestaña «completitud»): {e}")
-    else:
+    st.caption("Los resultados van en dos partes separadas, cada una con su propia situación del CE, sus mapas y su "
+               "descarga en Excel: Parte 1 · C Matriz y Parte 2 · F Análisis (F.1 y F.2).")
+    n_sin_perfil = 0
+    for parte_t in PARTES_TEXTOS.values():
+        st.markdown(f"<div class='paso' style='border-left-color:{parte_t['color']}'><b style='color:{parte_t['color']}'>"
+                    f"{esc(parte_t['titulo'])}</b></div>", unsafe_allow_html=True)
+        try:
+            ad_t, n_sin_oblig, n_sin_perfil = antes_despues_textos(set(ult["codigo_ce"]), parte_t["secciones"])
+        except Exception as e:
+            st.caption(f"No se pudieron leer los perfiles de llenado guardados (pestaña «completitud»): {e}")
+            continue
         if ad_t.empty:
-            st.caption("Aún no hay perfiles de llenado guardados de las revisiones registradas.")
+            st.caption("Aún no hay perfiles de llenado guardados con campos obligatorios en esta hoja.")
         else:
             orden_t = sorted(ad_t["indicador"].unique(), key=orden_indicador)
             mostrar_mapas_por_situacion(
-                alt, preparar_mapa(ad_t), orden_t, "mapa_textos", NOTAS_MAPA_TEXTOS, detalle_textos, "mapa_textos",
+                alt, preparar_mapa(ad_t), orden_t, parte_t["clave"], parte_t["notas"], detalle_textos, parte_t["excel"],
                 tooltip_extra=(alt.Tooltip("detalle_ini:N", title="Faltan (inicial)"),
                                alt.Tooltip("detalle_cor:N", title="Faltan (corregida)")))
-        notas = []
         if n_sin_oblig:
-            notas.append(f"{n_sin_oblig} CE no tienen subcategorías que pidan textos o prioridad (ninguna en nivel 1, "
-                         "2 ni 4), por eso no aparecen")
-        if n_sin_perfil:
-            notas.append(f"{n_sin_perfil} CE registrados no tienen guardado el perfil de llenado de la versión que se "
-                         "registró, por eso no aparecen")
-        if notas:
-            st.caption(". ".join(notas) + ".")
+            st.caption(f"{n_sin_oblig} CE no aparecen en esta parte porque no tienen campos obligatorios en ella "
+                       f"({parte_t['sin_oblig']}).")
+    if n_sin_perfil:
+        st.caption(f"{n_sin_perfil} CE registrados no tienen guardado el perfil de llenado de la versión que se "
+                   "registró, por eso no aparecen en ninguna de las dos partes.")
     st.download_button("Exportar a Excel", excel_supervision(registro, ult, ad, por_ce, por_ind, matriz, avance, incons),
                        f"supervision_autoevaluacion_{dt.datetime.now(ZONA_HORARIA):%Y%m%d_%H%M}.xlsx",
                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
