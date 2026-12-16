@@ -3557,18 +3557,20 @@ def antes_despues(ult):
     m = ini.merge(cor, on=["codigo_ce", "hoja"], how="outer", suffixes=("_ini", "_cor"))
     m["nombre_ce"] = m["nombre_ce_ini"].fillna(m["nombre_ce_cor"])
     m["indicador"] = m["indicador_ini"].fillna(m["indicador_cor"])
-    def resultado(r):
-        ei, ec = r["estado_ini"], r["estado_cor"]
-        if pd.isna(ec):
-            return "Sin revisión corregida" if ei == "Inconsistente" else "Correcto (sin revisión corregida)"
-        if pd.isna(ei):
-            return "Sin revisión inicial"
-        if ei == "Inconsistente":
-            return "Resuelta" if ec == "Correcto" else "Persiste"
-        return "Nueva inconsistencia" if ec == "Inconsistente" else "Correcto en ambas"
-    m["resultado"] = m.apply(resultado, axis=1) if len(m) else pd.Series(dtype=str)
+    m["resultado"] = m.apply(resultado_par, axis=1) if len(m) else pd.Series(dtype=str)
     m["_o"] = m["indicador"].map(orden_indicador)
     return m.sort_values(["codigo_ce", "_o"]).drop(columns="_o").reset_index(drop=True)
+
+def resultado_par(r):
+    """Resultado del antes y después de una fila con estado_ini y estado_cor («Correcto» / «Inconsistente» / vacío)."""
+    ei, ec = r["estado_ini"], r["estado_cor"]
+    if pd.isna(ec):
+        return "Sin revisión corregida" if ei == "Inconsistente" else "Correcto (sin revisión corregida)"
+    if pd.isna(ei):
+        return "Sin revisión inicial"
+    if ei == "Inconsistente":
+        return "Resuelta" if ec == "Correcto" else "Persiste"
+    return "Nueva inconsistencia" if ec == "Inconsistente" else "Correcto en ambas"
 
 def resumen_por_ce(ult, ad):
     filas = []
@@ -3667,8 +3669,9 @@ def colorear_situacion(ws):
             celda.fill = PatternFill("solid", fgColor=datos[2])
             celda.font = Font(bold=True, color=datos[1].lstrip("#"))
 
-def mapa_ce_indicador(alt, t, orden):
-    """Mapa de calor CE × indicador (t = filas del antes y después con las columnas CE y pend)."""
+def mapa_ce_indicador(alt, t, orden, tooltip_extra=()):
+    """Mapa de calor CE × indicador (t = filas del antes y después con las columnas CE y pend).
+    tooltip_extra = otras columnas para el cuadro que aparece al pasar el cursor (p. ej. los campos que faltan)."""
     orden_ce = (t.drop_duplicates("codigo_ce").assign(_l=lambda x: x["codigo_ce"].str.len())
                 .sort_values(["pend", "_l", "codigo_ce"], ascending=[False, True, True])["CE"].tolist())
     t = t.assign(Inicial=t["estado_ini"].fillna("—"), Corregida=t["estado_cor"].fillna("—"),
@@ -3682,11 +3685,170 @@ def mapa_ce_indicador(alt, t, orden):
         tooltip=["CE", alt.Tooltip(f"{COL_SITUACION}:N"), alt.Tooltip("indicador:N", title="Indicador"), "Inicial",
                  "Corregida", alt.Tooltip("resultado:N", title="Resultado"),
                  alt.Tooltip("pend:Q", title="Pendientes del CE"), alt.Tooltip("reg_ini:N", title="Registró la inicial"),
-                 alt.Tooltip("reg_cor:N", title="Registró la corregida")]
+                 alt.Tooltip("reg_cor:N", title="Registró la corregida"), *tooltip_extra]
     ).properties(height=ALTO_FILA_MAPA * len(orden_ce),
                  # «fit-x»: solo el ancho se ajusta a la página. Con el «fit» que Streamlit usa por defecto, la altura
                  # también debía contener las etiquetas de arriba y la leyenda, y con pocos CE las filas se aplastaban.
                  autosize=alt.AutoSizeParams(type="fit-x", contains="padding"))
+
+def matriz_mapa(parte, orden):
+    """Tabla del mapa de calor para Excel: una fila por CE (en el orden del mapa) y una columna por indicador con el
+    resultado del antes y después (las celdas se colorean como en el mapa con excel_analisis(…, resultados=True))."""
+    mat = parte.pivot_table(index="codigo_ce", columns="indicador", values="resultado", aggfunc="first", fill_value="")
+    mat = mat[[c for c in orden if c in mat.columns] + sorted(set(mat.columns) - set(orden), key=orden_indicador)]
+    info = parte.drop_duplicates("codigo_ce").set_index("codigo_ce")
+    mat.insert(0, "Centro escolar", info["nombre_ce"].reindex(mat.index).fillna(""))
+    mat.insert(1, COL_SITUACION, info[COL_SITUACION].reindex(mat.index))
+    mat.insert(2, "Indicadores pendientes", info["pend"].reindex(mat.index).astype(int))
+    mat = mat.reset_index().rename(columns={"codigo_ce": "Código CE"})
+    mat.columns.name = None
+    return (mat.assign(_l=mat["Código CE"].str.len())
+            .sort_values(["Indicadores pendientes", "_l", "Código CE"], ascending=[False, True, True])
+            .drop(columns="_l").reset_index(drop=True))
+
+LEYENDA_MAPA_EXCEL = pd.DataFrame({
+    "Resultado": ["Correcto en ambas", "Resuelta", "Correcto (sin revisión corregida)", "Persiste",
+                  "Nueva inconsistencia", "Sin revisión corregida", "Sin revisión inicial"],
+    "Significado": ["Sin inconsistencias en la inicial ni en la corregida.",
+                    "Inconsistente en la inicial y correcto en la corregida.",
+                    "Correcto en la inicial; aún no se registra la corregida.",
+                    "Inconsistente en la inicial y en la corregida (pendiente).",
+                    "Correcto en la inicial e inconsistente en la corregida (pendiente).",
+                    "Inconsistente en la inicial; aún no se registra la corregida (pendiente).",
+                    "Solo existe la revisión corregida."]})
+
+def mostrar_mapas_por_situacion(alt, t, orden, clave, notas, detalle, nombre_excel, tooltip_extra=()):
+    """Cifras y barra por situación del CE y un mapa de calor por situación (el primero abierto), cada uno con su
+    descarga en Excel: hoja «Mapa» (CE × indicador, coloreada), «Detalle» (detalle(parte)) y «Leyenda».
+    t = filas del antes y después con CE, pend y COL_SITUACION; notas = texto bajo cada mapa (una por situación)."""
+    sit = t.drop_duplicates("codigo_ce").set_index("codigo_ce")[COL_SITUACION]
+    n_sit, n_ce = sit.value_counts(), len(sit)
+    k = st.columns(len(SITUACIONES_CE))
+    for col, (s, (icono, *_)) in zip(k, SITUACIONES_CE.items()):
+        col.metric(f"{icono} {s}", int(n_sit.get(s, 0)),
+                   f"{100 * n_sit.get(s, 0) / n_ce:.0f} % de {n_ce} CE" if n_ce else None, delta_color="off")
+    d = pd.DataFrame({COL_SITUACION: list(SITUACIONES_CE), "CE": [int(n_sit.get(s, 0)) for s in SITUACIONES_CE]})
+    d = d[d["CE"] > 0].assign(x="CE", orden=lambda x: x[COL_SITUACION].map(list(SITUACIONES_CE).index))
+    st.altair_chart(alt.Chart(d).mark_bar(height=34).encode(
+        x=alt.X("CE:Q", stack="normalize", axis=alt.Axis(format="%", title=None)),
+        y=alt.Y("x:N", axis=None), order=alt.Order("orden:Q"),
+        color=alt.Color(f"{COL_SITUACION}:N", title=None, legend=alt.Legend(orient="bottom", columns=2, labelLimit=400),
+                        scale=alt.Scale(domain=list(SITUACIONES_CE), range=[v[1] for v in SITUACIONES_CE.values()])),
+        tooltip=[COL_SITUACION, "CE"]).properties(height=90), use_container_width=True)
+    st.caption("Cada CE aparece en un solo mapa, según su situación. Ábralos para ver qué indicadores siguen pendientes; "
+               "cada mapa se descarga en Excel con el botón que tiene debajo.")
+    for i, (s, (icono, _, _, corto)) in enumerate(SITUACIONES_CE.items()):
+        parte = t[t[COL_SITUACION] == s]
+        if parte.empty:
+            continue
+        with st.expander(f"{icono} {s} · {parte['codigo_ce'].nunique()} CE", expanded=i == 0):
+            st.altair_chart(mapa_ce_indicador(alt, parte, orden, tooltip_extra), use_container_width=True)
+            st.caption(notas[i] + " Ordenado de más a menos pendientes.")
+            st.download_button(
+                "Descargar este mapa en Excel (.xlsx)",
+                excel_analisis({"Mapa": matriz_mapa(parte, orden), "Detalle": detalle(parte),
+                                "Leyenda": LEYENDA_MAPA_EXCEL}, resultados=True),
+                f"{nombre_excel}_{corto.replace(' ', '_')}_{dt.datetime.now(ZONA_HORARIA):%Y%m%d_%H%M}.xlsx", MIME_XLSX,
+                icon=":material/download:", key=f"dl_{clave}_{i}", on_click="ignore")
+
+NOTAS_MAPA_REGISTRO = [
+    "Estos CE ya registraron la revisión corregida, pero siguen con indicadores inconsistentes (rojo «Persiste» o "
+    "naranja «Nueva inconsistencia»): son los que necesitan acompañamiento.",
+    "Aún falta registrar su revisión corregida; los cuadros rosados son las inconsistencias de la inicial por corregir.",
+    "Registraron la revisión corregida y ya no tienen indicadores inconsistentes: verde oscuro = resuelto en la corregida.",
+    "Sin inconsistencias en la revisión inicial; aún no registran la corregida."]
+NOTAS_MAPA_TEXTOS = [
+    "Estos CE ya registraron la revisión corregida, pero en la versión guardada aún faltan textos o la prioridad (rojo "
+    "«Persiste» o naranja «Nueva inconsistencia»): son los que necesitan acompañamiento.",
+    "Aún falta registrar su revisión corregida; los cuadros rosados son los textos o prioridades que faltaban en la inicial.",
+    "Registraron la revisión corregida y ya tienen completos los textos y prioridades: verde oscuro = completado en la "
+    "corregida.",
+    "La C Matriz, F.1 y F.2 estaban completas en la revisión inicial; aún no registran la corregida."]
+
+# Mapa de C Matriz y F Análisis (textos y prioridades que el equipo directivo debe completar, ver A.6e): se calcula con
+# el perfil de llenado de la versión GUARDADA de cada revisión (la autoevaluación cargada al pulsar «💾 Registrar
+# revisión …»; si se registró varias veces, la del registro más reciente), igual que el registro de revisiones.
+def faltantes_perfil(perfil):
+    """{subcategoría: [campos que faltan]} de un perfil de llenado, con los criterios de «Revisión del CE»:
+    C Matriz en nivel 1 o 2 → «Evidencia y razón del nivel» y prioridad Sí/No; F.1 → causa principal y posibles
+    acciones; F.2 → práctica y cómo se sostiene. Solo aparecen las subcategorías con algún campo obligatorio
+    (lista vacía = completa)."""
+    res = {}
+    for sc, v in (perfil.get("C") or {}).items():
+        try:
+            if es_numero(v[0]) and int(v[0]) in (1, 2):
+                f = res.setdefault(sc, [])
+                if not v[2]:
+                    f.append("C Matriz: evidencia y razón del nivel")
+                if quitar_acentos(str(v[3])).strip() not in ("si", "no"):
+                    f.append("C Matriz: prioridad en el plan (Sí/No)")
+        except (IndexError, TypeError, ValueError):
+            continue
+    for sc, v in (perfil.get("F") or {}).items():
+        if len(v) >= 5:
+            f = res.setdefault(sc, [])
+            if not v[3]:
+                f.append("F.1: causa principal identificada")
+            if not v[4]:
+                f.append("F.1: posibles acciones")
+    for sc, v in (perfil.get("F2") or {}).items():
+        if len(v) >= 3:
+            f = res.setdefault(sc, [])
+            if not v[1]:
+                f.append("F.2: práctica que explica el resultado")
+            if not v[2]:
+                f.append("F.2: cómo se sostiene sin acompañamiento")
+    return res
+
+def antes_despues_textos(codigos=None):
+    """(antes y después de C Matriz y F Análisis por CE y subcategoría, CE con perfil sin campos obligatorios, CE
+    registrados sin perfil guardado). Mismas columnas que antes_despues (estado_ini/cor, detalle = campos que faltan)."""
+    comp = leer_completitud()
+    filas, con_perfil, sin_oblig = {}, {"ini": set(), "cor": set()}, set()
+    for tipo, suf in (("Inicial", "ini"), ("Corregida", "cor")):
+        for cod, pf in perfiles_guardados(comp, tipo).items():
+            if codigos is not None and cod not in codigos:
+                continue
+            con_perfil[suf].add(cod)
+            falt = faltantes_perfil(pf.get("perfil") or {})
+            if not falt:
+                sin_oblig.add(cod)
+            for sc, lista in falt.items():
+                r = filas.setdefault((cod, sc), {"codigo_ce": cod, "nombre_ce": pf["nombre"], "indicador": sc})
+                r.update({f"estado_{suf}": "Inconsistente" if lista else "Correcto",
+                          f"detalle_{suf}": "; ".join(lista) or "Completo",
+                          f"fecha_{suf}": pf["fecha"], f"registrado_por_{suf}": pf["registrado_por"]})
+    cols = ["codigo_ce", "nombre_ce", "indicador"] + [f"{c}_{s}" for s in ("ini", "cor")
+                                                      for c in ("estado", "detalle", "fecha", "registrado_por")]
+    ad = pd.DataFrame(list(filas.values())).reindex(columns=cols)
+    for suf in ("ini", "cor"):                          # revisión con perfil, pero la subcategoría ya no pide campos
+        falta = ad[f"estado_{suf}"].isna() & ad["codigo_ce"].isin(con_perfil[suf])
+        ad.loc[falta, f"estado_{suf}"] = "Correcto"
+        ad.loc[falta, f"detalle_{suf}"] = "No aplica (la subcategoría no pide textos en esta revisión)"
+    ad["resultado"] = ad.apply(resultado_par, axis=1) if len(ad) else pd.Series(dtype=str)
+    ad = (ad.assign(_o=ad["indicador"].map(orden_indicador)).sort_values(["codigo_ce", "_o"]).drop(columns="_o")
+          .reset_index(drop=True))
+    todos = con_perfil["ini"] | con_perfil["cor"]
+    return ad, len(sin_oblig - set(ad["codigo_ce"])), len((codigos or todos) - todos)
+
+def detalle_textos(parte):
+    """Hoja «Detalle» del Excel del mapa de C Matriz y F Análisis: una fila por CE y subcategoría."""
+    t = parte.rename(columns={"codigo_ce": "Código CE", "nombre_ce": "Centro escolar", "indicador": "Subcategoría",
+                              "estado_ini": "Estado inicial", "detalle_ini": "Campos que faltan (inicial)",
+                              "estado_cor": "Estado corregida", "detalle_cor": "Campos que faltan (corregida)",
+                              "resultado": "Resultado", "fecha_ini": "Fecha inicial",
+                              "registrado_por_ini": "Registrado por (inicial)", "fecha_cor": "Fecha corregida",
+                              "registrado_por_cor": "Registrado por (corregida)"})
+    return t[["Código CE", "Centro escolar", COL_SITUACION, "Subcategoría", "Estado inicial",
+              "Campos que faltan (inicial)", "Estado corregida", "Campos que faltan (corregida)", "Resultado",
+              "Fecha inicial", "Registrado por (inicial)", "Fecha corregida", "Registrado por (corregida)"]]
+
+def preparar_mapa(ad):
+    """Filas del antes y después con la etiqueta del CE, sus pendientes y su situación (para mostrar_mapas_por_situacion)."""
+    sit = situacion_por_ce(ad)
+    n_pend = ad[ad["resultado"].isin(PENDIENTES)].groupby("codigo_ce").size()
+    return ad.assign(CE=[etiqueta_ce(c, n) for c, n in zip(ad["codigo_ce"], ad["nombre_ce"])],
+                     pend=ad["codigo_ce"].map(n_pend).fillna(0).astype(int), **{COL_SITUACION: ad["codigo_ce"].map(sit)})
 
 # Avance del proceso: qué CE del consolidado ya registraron su revisión inicial y su revisión corregida.
 ESTADOS_AVANCE = {"Inicial y corregida": "#1F4E79", "Solo inicial (falta corregida)": "#9DC3E6",
@@ -3935,7 +4097,11 @@ escrito es válido, y en C6.2 solo cuenta como inconsistencia dejarlo en blanco.
 
   Las tablas y el Excel traen la columna «Situación del CE» y agrupan las filas por ella.
 - **Mapa por CE e indicador:** un mapa separado por cada situación, con un cuadro por CE e indicador pintado según su
-  resultado y ordenado de más a menos pendientes.
+  resultado y ordenado de más a menos pendientes. Cada mapa se descarga en Excel.
+- **Mapa de textos y prioridades (C Matriz y F Análisis):** los mismos mapas por situación, pero con los textos y la
+  prioridad que exige el instrumento: evidencia y prioridad (Sí/No) en las subcategorías de nivel 1 y 2 de la C Matriz,
+  causa y acciones en F.1, y práctica y «cómo se sostiene» en F.2. Se usa la autoevaluación que estaba cargada al
+  registrar cada revisión.
 - **Resumen por indicador:** el % de CE con inconsistencia se calcula solo sobre los CE que ya tienen esa revisión
   registrada.
 """
@@ -4288,6 +4454,67 @@ corrección», un CE con 3 cuadros rojos aparece antes que uno con 1.
 
 Pase el cursor sobre un cuadro para ver la situación del CE, el estado inicial y el corregido, cuántos pendientes tiene
 el CE y quién registró cada revisión y cuándo.
+
+**Descarga en Excel**
+Debajo de cada mapa está el botón «Descargar este mapa en Excel (.xlsx)». El archivo trae solo los CE de ese mapa, en
+tres hojas:
+- **Mapa:** una fila por CE y una columna por indicador con el resultado («Resuelta», «Persiste», …), pintado con el
+  mismo color del mapa. También trae el centro escolar, la situación del CE y cuántos indicadores tiene pendientes.
+- **Detalle:** una fila por CE e indicador con los estados, el resultado, cuántos datos fallaron, la fecha, quién
+  registró cada revisión y el detalle de qué dato no coincidió.
+- **Leyenda:** qué significa cada resultado.
+"""),
+    "reg_mapa_textos": ("del gráfico", """
+**Qué muestra**
+Los mismos mapas de calor por situación, pero con los **textos y prioridades** que el equipo directivo debe completar en
+la autoevaluación (la revisión «📝 Textos y prioridades» de «Revisión del CE»). Cada cuadro es un **CE (fila)** y una
+**subcategoría (columna)**.
+
+**Qué se exige en cada subcategoría**
+
+| Hoja de la autoevaluación | Cuándo se exige | Qué debe estar escrito o elegido |
+|---|---|---|
+| C Matriz | Subcategoría en nivel 1 o 2 | «Evidencia y razón del nivel» y «Prioridad en el plan» (Sí o No) |
+| F Análisis · F.1 Brechas priorizadas | Cada brecha de la tabla | «Causa principal identificada» y «Posibles acciones» |
+| F Análisis · F.2 Buenas prácticas | Cada subcategoría en nivel 4 | «Práctica que explica el resultado» y «Cómo se sostiene sin acompañamiento» |
+
+Si falta al menos uno de esos campos, la subcategoría queda **Inconsistente** en esa revisión; si están todos, queda
+**Correcto**. En los niveles 3 y 4 de la C Matriz la evidencia y la prioridad son opcionales. Solo se revisa que el texto
+exista, no si su contenido es adecuado.
+
+**De dónde salen los datos**
+Del perfil de llenado de la autoevaluación que estaba cargada cuando se pulsó **«💾 Registrar revisión inicial /
+corregida»** (si se registró varias veces, la del registro más reciente de cada tipo, igual que en los mapas de arriba).
+El perfil se guarda solo al cargar el archivo en «Revisión del CE»; no se guarda el archivo.
+
+**Colores y situación del CE**
+Los mismos de los mapas de arriba: rojo «Persiste» y naranja «Nueva inconsistencia» = faltan textos en la corregida;
+rosado = faltaban en la inicial y aún no hay corregida; verde oscuro «Resuelta» = se completaron en la corregida. Cada CE
+queda en una sola situación:
+
+| Situación | Cuándo |
+|---|---|
+| ❌ Con inconsistencias después de la corrección | En la corregida guardada aún falta algún texto o prioridad. |
+| ⏳ Sin revisión corregida | Faltaban textos en la inicial y aún no se registra la corregida. |
+| ✅ Solventado | En la corregida guardada están completos todos los textos y prioridades. |
+| ✅ Correcto desde la inicial | La inicial ya estaba completa; falta registrar la corregida. |
+
+Ejemplo: un CE con C3.1 en nivel 1 y la evidencia vacía en la inicial, que en la corregida ya la escribió, muestra C3.1 en
+verde oscuro («Resuelta»). Si en la corregida sigue vacía, se ve en rojo («Persiste») y el CE queda en el mapa ❌.
+
+**Qué CE no aparecen**
+- Los que no tienen ninguna subcategoría que pida textos (ninguna en nivel 1, 2 ni 4).
+- Los registrados antes de que la página guardara el perfil de llenado.
+
+Debajo de los mapas se indica cuántos son.
+
+**Cómo usarlo**
+- Pase el cursor sobre un cuadro para ver **qué campos faltan** en la inicial y en la corregida, y quién registró cada
+  revisión.
+- Cada mapa se descarga en Excel con el botón que tiene debajo:
+  - hoja «Mapa»: CE × subcategoría, con los colores del mapa;
+  - hoja «Detalle»: una fila por CE y subcategoría, con los campos que faltan en cada revisión;
+  - hoja «Leyenda».
 """),
     "reg_matriz": ("de la tabla", """
 **Qué muestra**
@@ -5382,39 +5609,8 @@ def mostrar_registro_revisiones():
     # Mapa de calor CE × indicador -------------------------------------------------------------------
     st.markdown("<div class='interes-titulo'>Mapa por CE e indicador</div>", unsafe_allow_html=True)
     explicacion("reg_mapa")
-    sit = situacion_por_ce(ad)
-    n_pend = ad[ad["resultado"].isin(PENDIENTES)].groupby("codigo_ce").size()
-    t = ad.assign(CE=[etiqueta_ce(c, n) for c, n in zip(ad["codigo_ce"], ad["nombre_ce"])],
-                  pend=ad["codigo_ce"].map(n_pend).fillna(0).astype(int), **{COL_SITUACION: ad["codigo_ce"].map(sit)})
-    n_sit = pd.Series(sit).value_counts()
-    n_ce = len(sit)
-    k = st.columns(len(SITUACIONES_CE))
-    for col, (s, (icono, *_)) in zip(k, SITUACIONES_CE.items()):
-        col.metric(f"{icono} {s}", int(n_sit.get(s, 0)),
-                   f"{100 * n_sit.get(s, 0) / n_ce:.0f} % de {n_ce} CE" if n_ce else None, delta_color="off")
-    d = pd.DataFrame({COL_SITUACION: list(SITUACIONES_CE), "CE": [int(n_sit.get(s, 0)) for s in SITUACIONES_CE]})
-    d = d[d["CE"] > 0].assign(x="CE", orden=lambda x: x[COL_SITUACION].map(list(SITUACIONES_CE).index))
-    st.altair_chart(alt.Chart(d).mark_bar(height=34).encode(
-        x=alt.X("CE:Q", stack="normalize", axis=alt.Axis(format="%", title=None)),
-        y=alt.Y("x:N", axis=None), order=alt.Order("orden:Q"),
-        color=alt.Color(f"{COL_SITUACION}:N", title=None, legend=alt.Legend(orient="bottom", columns=2, labelLimit=400),
-                        scale=alt.Scale(domain=list(SITUACIONES_CE), range=[v[1] for v in SITUACIONES_CE.values()])),
-        tooltip=[COL_SITUACION, "CE"]).properties(height=90), use_container_width=True)
-    st.caption("Cada CE aparece en un solo mapa, según su situación. Ábralos para ver qué indicadores siguen pendientes.")
-    for i, (s, (icono, *_)) in enumerate(SITUACIONES_CE.items()):
-        parte = t[t[COL_SITUACION] == s]
-        if parte.empty:
-            continue
-        with st.expander(f"{icono} {s} · {parte['codigo_ce'].nunique()} CE", expanded=i == 0):
-            st.altair_chart(mapa_ce_indicador(alt, parte, orden), use_container_width=True)
-            st.caption(("Estos CE ya registraron la revisión corregida, pero siguen con indicadores inconsistentes (rojo "
-                        "«Persiste» o naranja «Nueva inconsistencia»): son los que necesitan acompañamiento. " if i == 0 else
-                        "Aún falta registrar su revisión corregida; los cuadros rosados son las inconsistencias de la "
-                        "inicial por corregir. " if i == 1 else
-                        "Registraron la revisión corregida y ya no tienen indicadores inconsistentes: verde oscuro = "
-                        "resuelto en la corregida. " if i == 2 else
-                        "Sin inconsistencias en la revisión inicial; aún no registran la corregida. ")
-                       + "Ordenado de más a menos pendientes.")
+    mostrar_mapas_por_situacion(alt, preparar_mapa(ad), orden, "mapa_reg", NOTAS_MAPA_REGISTRO,
+                                lambda parte: detalle_antes_despues(parte, con_hoja=False), "mapa_registro")
     with st.expander("Matriz en tabla (símbolos)"):
         st.caption("✅ correcto en ambas · ❌→✅ resuelta · ❌→❌ persiste · ✅→❌ nueva inconsistencia · "
                    "«falta corregida» = aún no se registró la autoevaluación corregida. Las filas van agrupadas por la "
@@ -5432,6 +5628,33 @@ def mostrar_registro_revisiones():
                    "datos inconsistentes hubo, fecha, correo de quien registró cada revisión y el detalle.")
         explicacion("reg_detalle")
         tabla_xlsx(detalle_antes_despues(ad, con_hoja=False), "Detalle antes y despues", "reg_detalle")
+
+    # Mapa de C Matriz y F Análisis (textos y prioridades) -------------------------------------------
+    st.markdown("<div class='interes-titulo'>Mapa por CE y subcategoría: textos y prioridades de la C Matriz y F "
+                "Análisis</div>", unsafe_allow_html=True)
+    explicacion("reg_mapa_textos")
+    try:
+        ad_t, n_sin_oblig, n_sin_perfil = antes_despues_textos(set(ult["codigo_ce"]))
+    except Exception as e:
+        st.caption(f"No se pudieron leer los perfiles de llenado guardados (pestaña «completitud»): {e}")
+    else:
+        if ad_t.empty:
+            st.caption("Aún no hay perfiles de llenado guardados de las revisiones registradas.")
+        else:
+            orden_t = sorted(ad_t["indicador"].unique(), key=orden_indicador)
+            mostrar_mapas_por_situacion(
+                alt, preparar_mapa(ad_t), orden_t, "mapa_textos", NOTAS_MAPA_TEXTOS, detalle_textos, "mapa_textos",
+                tooltip_extra=(alt.Tooltip("detalle_ini:N", title="Faltan (inicial)"),
+                               alt.Tooltip("detalle_cor:N", title="Faltan (corregida)")))
+        notas = []
+        if n_sin_oblig:
+            notas.append(f"{n_sin_oblig} CE no tienen subcategorías que pidan textos o prioridad (ninguna en nivel 1, "
+                         "2 ni 4), por eso no aparecen")
+        if n_sin_perfil:
+            notas.append(f"{n_sin_perfil} CE registrados no tienen guardado el perfil de llenado de la versión que se "
+                         "registró, por eso no aparecen")
+        if notas:
+            st.caption(". ".join(notas) + ".")
     st.download_button("Exportar a Excel", excel_supervision(registro, ult, ad, por_ce, por_ind, matriz, avance, incons),
                        f"supervision_autoevaluacion_{dt.datetime.now(ZONA_HORARIA):%Y%m%d_%H%M}.xlsx",
                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -5968,8 +6191,21 @@ def resumen_subcategorias(m_l, c_l, f_l, f2_l, por_ind_consistencia):
                                                 f"Métricas: % de CE consistentes ({ETAPAS[etapa_actual()]['revision']})"})
     return t
 
-def excel_analisis(hojas):
-    """Libro Excel con una hoja por tabla del análisis (encabezados en azul, anchos legibles)."""
+def colorear_resultados(ws):
+    """Excel de los mapas de calor: pinta cada celda con un resultado del antes y después («Resuelta», «Persiste», …)
+    con el color que tiene en el mapa."""
+    from openpyxl.styles import Font, PatternFill
+    oscuros = {"Resuelta", "Persiste", "Nueva inconsistencia"}
+    for fila in ws.iter_rows(min_row=2):
+        for celda in fila:
+            color = COLORES_MAPA.get(celda.value) if isinstance(celda.value, str) else None
+            if color:
+                celda.fill = PatternFill("solid", fgColor=color.lstrip("#"))
+                celda.font = Font(bold=celda.value in oscuros, color="FFFFFF" if celda.value in oscuros else "1E2A38")
+
+def excel_analisis(hojas, resultados=False):
+    """Libro Excel con una hoja por tabla del análisis (encabezados en azul, anchos legibles). Con resultados=True,
+    las celdas con un resultado del antes y después se pintan con el color del mapa de calor (colorear_resultados)."""
     from openpyxl.styles import Font, PatternFill, Alignment
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as w:
@@ -5987,6 +6223,8 @@ def excel_analisis(hojas):
                 ws.column_dimensions[col[0].column_letter].width = min(45, max(9, largo + 2))
             ws.freeze_panes = "C2"
             colorear_situacion(ws)                             # tablas de Supervisión con «Situación del CE»
+            if resultados:
+                colorear_resultados(ws)
     return buf.getvalue()
 
 MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
