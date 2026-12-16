@@ -1580,8 +1580,20 @@ def avatar_registro_flotante(tipo):
 # después de la visita de campo. El globo se ve SEGUNDOS_SEGUIMIENTO segundos y se oculta; al pulsar la imagen del avatar
 # vuelve a aparecer (otros SEGUNDOS_SEGUIMIENTO segundos). Se dibuja con JavaScript en la página (components.html), porque
 # st.markdown no ejecuta scripts; se crea una sola vez por carga de la página, así que no reaparece en cada clic de la app.
-URL_SEGUIMIENTO = "https://docs.google.com/spreadsheets/d/1JkWmNirKcW9V4fx9ZBsASQ3QVG9wjNcy/edit?gid=304193138#gid=304193138"
+# El link del registro de seguimiento NO está en el código (el repositorio es público): va en Secrets, ANTES de [auth]:
+#   url_seguimiento = "https://docs.google.com/spreadsheets/d/…"
+# Si falta, el avatar muestra el recordatorio sin el botón para abrir el registro.
 SEGUNDOS_SEGUIMIENTO = 10
+
+def url_seguimiento():
+    """Link del registro de seguimiento desde Secrets (también si quedó por error dentro de [auth]), o ""."""
+    valor = leer_secreto("url_seguimiento")
+    if not valor:
+        try:
+            valor = str(st.secrets["auth"].get("url_seguimiento", "")).strip() if "auth" in st.secrets else ""
+        except Exception:
+            valor = ""
+    return valor if valor.startswith("https://") else ""
 AVATAR_LIDER_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
 <circle cx="60" cy="60" r="58" fill="#FCE4EC"/>
 <path d="M30 54c-2-22 12-36 30-36s32 14 30 36c1 18-2 30-8 38H38c-6-8-9-20-8-38z" fill="#5A3A29"/>
@@ -1625,11 +1637,13 @@ def avatar_seguimiento():
     """Avatar femenino arriba a la derecha con el recordatorio del registro de seguimiento de la visita de campo."""
     import streamlit.components.v1 as components
     img = "data:image/svg+xml;base64," + base64.b64encode(AVATAR_LIDER_SVG.encode("utf-8")).decode("ascii")
+    url = url_seguimiento()
+    boton = (f"<a href='{esc(url)}' target='_blank' rel='noopener noreferrer'>Abrir el registro de seguimiento ↗</a>"
+             if url else "")
     contenido = (f"<img src='{img}' alt='Asistente' title='Pulse para ver el recordatorio del registro de seguimiento'>"
                  "<div class='globo'><b>¡Hola, líder de calidad! 📋</b><br>Después de cada <b>visita de campo</b>, "
-                 "complete el <b>registro de seguimiento</b>.<br>"
-                 f"<a href='{esc(URL_SEGUIMIENTO)}' target='_blank' rel='noopener noreferrer'>Abrir el registro de "
-                 "seguimiento ↗</a><span class='nota'>Este mensaje se oculta en unos segundos; pulse mi imagen para "
+                 f"complete el <b>registro de seguimiento</b>.<br>{boton}"
+                 "<span class='nota'>Este mensaje se oculta en unos segundos; pulse mi imagen para "
                  "verlo otra vez.</span></div>")
     with st.sidebar:
         components.html("""<script>(function(){try{
