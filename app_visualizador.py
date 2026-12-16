@@ -2816,7 +2816,6 @@ def avatar_aviso_hoja(libro, nombre_hoja, comparacion):
                 f"{aviso['texto']}{f'<span class=caso>👉 {caso}</span>' if caso else ''}</div></div></div>",
                 unsafe_allow_html=True)
 
-@st.dialog("Resumen de concordancia", width="large")
 # Avatar junto al título de la ventana «Resumen de concordancia»: recuerda al líder de calidad que un dato inconsistente
 # puede venir de un archivo de Indicadores modificado por el equipo directivo. El link de consulta del consolidado NO
 # está en el código (repositorio público): va en Secrets, ANTES de [auth]:  url_consolidado = "https://docs.google.com/…"
@@ -2834,6 +2833,7 @@ def avatar_resumen():
                 f"mayor aclaración, consulte el enlace directo del archivo consolidado.<br>{boton}</div></div></div>",
                 unsafe_allow_html=True)
 
+@st.dialog("Resumen de concordancia", width="large")
 def ventana_resumen(libro, estado, verif=None, comparacion=None, consolidado=None, auto=None):
     avatar_resumen()                            # junto al título: datos de Indicadores modificados → ver el Consolidado
     correctas = [n for n in libro["hojas"] if n in estado and not estado[n]]
