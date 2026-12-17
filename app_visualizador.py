@@ -1187,6 +1187,16 @@ def aplicar_estilos():
       [class*="st-key-cifras_ajuste_"] [data-testid="stMetricLabel"] {{ height:auto !important; min-height:0; }}
       [class*="st-key-cifras_ajuste_"] [data-testid="stMetricLabel"] p {{ line-height:1.3; }}
 
+      /* Partes contraídas del Registro de revisiones (Parte 1 · Datos de métricas, Parte 2 · C Matriz, Parte 3 · F
+         Análisis): franja de color a la izquierda y título más grande. «details:not(details details)» = solo el
+         desplegable de la parte, no los que tiene adentro. */
+      .st-key-parte_reg_metricas details:not(details details) {{ border-left:6px solid #C55A11; }}
+      .st-key-parte_reg_mapa_textos_c details:not(details details) {{ border-left:6px solid #1F4E79; }}
+      .st-key-parte_reg_mapa_textos_f details:not(details details) {{ border-left:6px solid #7030A0; }}
+      .st-key-parte_reg_metricas details:not(details details) > summary p {{ color:#C55A11; font-size:1.05rem; }}
+      .st-key-parte_reg_mapa_textos_c details:not(details details) > summary p {{ color:#1F4E79; font-size:1.05rem; }}
+      .st-key-parte_reg_mapa_textos_f details:not(details details) > summary p {{ color:#7030A0; font-size:1.05rem; }}
+
       /* Selector de hoja para celular: oculto en pantallas grandes (allí está la lista lateral) */
       .st-key-nav_movil {{ display:none; }}
       /* Tablas con descarga en Excel (tabla_xlsx): se oculta la descarga CSV de la barra de la tabla */
@@ -3942,14 +3952,18 @@ def notas_mapa_textos(que, hoja):
             f"Registraron la revisión corregida y ya tienen completa {hoja}: verde oscuro = completado en la corregida.",
             f"{hoja[0].upper() + hoja[1:]} estaba completa en la revisión inicial; aún no registran la corregida."]
 
+# Registro de revisiones en tres partes contraídas (st.expander; se despliegan al seleccionarlas): Parte 1 · Datos de
+# métricas (PARTE_METRICAS) y, en el mapa de textos, Parte 2 · C Matriz y Parte 3 · F Análisis (F.1 y F.2).
+PARTE_METRICAS = {"titulo": "Parte 1 · Datos de métricas (registro de inconsistencias iniciales y corregidas)",
+                  "color": "#C55A11"}
 # El mapa de textos se muestra en dos partes separadas: C Matriz y F Análisis (F.1 y F.2). Cada parte tiene su propia
 # situación del CE, sus propios mapas y su propia descarga en Excel. «secciones» = secciones del perfil de llenado.
 PARTES_TEXTOS = {
-    "C": {"titulo": "Parte 1 · C Matriz: evidencia y prioridad en el plan (subcategorías en nivel 1 y 2)",
+    "C": {"titulo": "Parte 2 · C Matriz: evidencia y prioridad en el plan (subcategorías en nivel 1 y 2)",
           "color": "#1F4E79", "secciones": ("C",), "clave": "mapa_textos_c", "excel": "mapa_textos_C_Matriz",
           "sin_oblig": "ninguna subcategoría en nivel 1 o 2 en la C Matriz",
           "notas": notas_mapa_textos("la evidencia o la prioridad (Sí/No) de la C Matriz", "la C Matriz")},
-    "F": {"titulo": "Parte 2 · F Análisis: F.1 Brechas priorizadas (causa y acciones) y F.2 Buenas prácticas (práctica "
+    "F": {"titulo": "Parte 3 · F Análisis: F.1 Brechas priorizadas (causa y acciones) y F.2 Buenas prácticas (práctica "
                     "y cómo se sostiene)",
           "color": "#7030A0", "secciones": ("F", "F2"), "clave": "mapa_textos_f", "excel": "mapa_textos_F_Analisis",
           "sin_oblig": "ninguna brecha en F.1 ni buena práctica en F.2",
@@ -4279,12 +4293,15 @@ SIGES de C4.1) no se comparan: cualquier dato
 escrito es válido, y en C6.2 solo cuenta como inconsistencia dejarlo en blanco.
 
 **¿Qué se muestra?**
-- **Avance del registro:** los CE del consolidado según tengan revisión inicial, corregida, ambas o ninguna.
+- **Registro general del proceso de autoevaluación (inicial y corregido):** los CE del consolidado según tengan revisión inicial, corregida, ambas o ninguna.
 - Si un CE se registró varias veces con el mismo tipo, se usa **el registro más reciente** de ese tipo.
 - **Indicadores correctos (inicial / corregida):** % de filas «Correcto» entre todos los indicadores registrados.
 - **Antes y después** de cada CE e indicador: **Resuelta** (inconsistente en la inicial y correcto en la corregida),
   **Persiste** (inconsistente en ambas), **Nueva inconsistencia** (correcto en la inicial e inconsistente en la corregida),
   **Correcto en ambas**, y **Sin revisión corregida** cuando aún falta registrar la corregida.
+- **Parte 1 · Datos de métricas (registro de inconsistencias iniciales y corregidas):** agrupa, contraídos, el gráfico
+  «Antes y después por CE», las tablas y gráficos de indicadores con inconsistencia, el mapa por CE e indicador y sus
+  resúmenes. Las partes 1, 2 y 3 aparecen cerradas: selecciónelas para desplegar sus gráficos y cuadros.
 - **Antes y después por CE:** por cada CE con alguna inconsistencia, cuántos indicadores la tenían en la inicial
   (punto naranja) y cuántos en la corregida (punto azul).
 - **Indicadores con inconsistencia por CE:** la lista de indicadores inconsistentes de cada CE en la inicial y en la
@@ -4302,8 +4319,8 @@ escrito es válido, y en C6.2 solo cuenta como inconsistencia dejarlo en blanco.
   resultado y ordenado de más a menos pendientes. Cada mapa se descarga en Excel.
 - **Mapa de textos y prioridades (C Matriz y F Análisis):** los mismos mapas por situación, pero con los textos y la
   prioridad que exige el instrumento, en dos partes separadas:
-  - **Parte 1 · C Matriz:** evidencia y prioridad (Sí/No) en las subcategorías de nivel 1 y 2;
-  - **Parte 2 · F Análisis:** causa y acciones en F.1, y práctica y «cómo se sostiene» en F.2.
+  - **Parte 2 · C Matriz:** evidencia y prioridad (Sí/No) en las subcategorías de nivel 1 y 2;
+  - **Parte 3 · F Análisis:** causa y acciones en F.1, y práctica y «cómo se sostiene» en F.2.
 
   Cada parte tiene su propia situación del CE, sus mapas y su Excel. Se usa la autoevaluación que estaba cargada al
   registrar cada revisión.
@@ -4680,13 +4697,13 @@ Para distinguir dónde está la inconsistencia, los resultados se muestran en do
 
 | Parte | Hoja | Qué revisa |
 |---|---|---|
-| Parte 1 · C Matriz (franja azul) | C Matriz | Evidencia y prioridad (Sí/No) de las subcategorías en nivel 1 y 2. |
-| Parte 2 · F Análisis (franja morada) | F Análisis | F.1 (causa y acciones de cada brecha) y F.2 (práctica y «cómo se sostiene» de cada buena práctica). |
+| Parte 2 · C Matriz (franja azul) | C Matriz | Evidencia y prioridad (Sí/No) de las subcategorías en nivel 1 y 2. |
+| Parte 3 · F Análisis (franja morada) | F Análisis | F.1 (causa y acciones de cada brecha) y F.2 (práctica y «cómo se sostiene» de cada buena práctica). |
 
 Cada parte tiene sus propias cifras por situación, sus propios mapas y su propia descarga en Excel. Por eso un mismo CE
 puede estar en situaciones distintas en cada parte. Ejemplo: un CE que completó la C Matriz en la corregida, pero dejó
-vacías las causas de F.1, queda «✅ Solventado» en la Parte 1 y «❌ Con inconsistencias después de la corrección» en la
-Parte 2.
+vacías las causas de F.1, queda «✅ Solventado» en la Parte 2 y «❌ Con inconsistencias después de la corrección» en la
+Parte 3.
 
 **Qué se exige en cada subcategoría**
 
@@ -4722,12 +4739,12 @@ queda en una sola situación dentro de cada parte:
 | ✅ Correcto desde la inicial | Esa hoja ya estaba completa en la inicial; falta registrar la corregida. |
 
 Ejemplo: un CE con C3.1 en nivel 1 y la evidencia vacía en la inicial, que en la corregida ya la escribió, muestra C3.1 en
-verde oscuro («Resuelta») en la Parte 1. Si en la corregida sigue vacía, se ve en rojo («Persiste») y el CE queda en el
-mapa ❌ de la Parte 1.
+verde oscuro («Resuelta») en la Parte 2. Si en la corregida sigue vacía, se ve en rojo («Persiste») y el CE queda en el
+mapa ❌ de la Parte 2.
 
 **Qué CE no aparecen**
-- En la Parte 1, los que no tienen ninguna subcategoría en nivel 1 o 2 en la C Matriz.
-- En la Parte 2, los que no tienen brechas en F.1 ni buenas prácticas en F.2.
+- En la Parte 2, los que no tienen ninguna subcategoría en nivel 1 o 2 en la C Matriz.
+- En la Parte 3, los que no tienen brechas en F.1 ni buenas prácticas en F.2.
 - En ambas, los registrados antes de que la página guardara el perfil de llenado.
 
 Debajo de los mapas de cada parte se indica cuántos son.
@@ -5752,7 +5769,8 @@ def mostrar_registro_revisiones():
     avance = avance_ce(ult, universo)
 
     # 1) Avance del proceso -------------------------------------------------------------------------
-    st.markdown("<div class='interes-titulo'>Avance del registro</div>", unsafe_allow_html=True)
+    st.markdown("<div class='interes-titulo'>Registro general del proceso de autoevaluación de los CE de forma inicial "
+                "(después de la formación) y corregido (posterior a las visitas en campo)</div>", unsafe_allow_html=True)
     explicacion("reg_avance")
     n_total, etapas = len(avance), avance["Avance"].value_counts()
     con_ini = int(etapas.get("Inicial y corregida", 0) + etapas.get("Solo inicial (falta corregida)", 0))
@@ -5802,87 +5820,89 @@ def mostrar_registro_revisiones():
     orden = sorted(ult["indicador"].unique(), key=orden_indicador)
     incons = inconsistencias_por_ce(ad)
 
-    # Antes y después por CE (puntos unidos) ------------------------------------------------------------
-    st.markdown("<div class='interes-titulo'>Antes y después por CE</div>", unsafe_allow_html=True)
-    explicacion("reg_antes_despues")
-    graf = grafico_antes_despues_ce(alt, incons)
-    if graf is None:
-        st.caption("Ningún CE tiene indicadores con inconsistencia.")
-    else:
-        st.altair_chart(graf, use_container_width=True)
-        n_sin = int(((incons[COL_N["Inicial"]].fillna(0) + incons[COL_N["Corregida"]].fillna(0)) == 0).sum())
-        st.caption("Cada fila es un CE: el punto naranja indica cuántos indicadores tenían inconsistencia en la revisión "
-                   "inicial y el azul cuántos quedan en la corregida; la línea gris es el avance. Si solo se ve el punto "
-                   "naranja, falta registrar la corregida; si solo se ve el azul, el número no cambió. Agrupado por la "
-                   "situación del CE (primero los que siguen con inconsistencias después de la corrección) y, dentro de "
-                   "cada situación, de más a menos pendientes." + (f" No se muestran {n_sin} CE sin inconsistencias." if n_sin else ""))
+    # Parte 1 · Datos de métricas (contraída: se despliega al seleccionarla) -------------------------------
+    with st.container(key="parte_reg_metricas"), st.expander(f"**{PARTE_METRICAS['titulo']}**"):
+        # Antes y después por CE (puntos unidos) ------------------------------------------------------------
+        st.markdown("<div class='interes-titulo'>Antes y después por CE</div>", unsafe_allow_html=True)
+        explicacion("reg_antes_despues")
+        graf = grafico_antes_despues_ce(alt, incons)
+        if graf is None:
+            st.caption("Ningún CE tiene indicadores con inconsistencia.")
+        else:
+            st.altair_chart(graf, use_container_width=True)
+            n_sin = int(((incons[COL_N["Inicial"]].fillna(0) + incons[COL_N["Corregida"]].fillna(0)) == 0).sum())
+            st.caption("Cada fila es un CE: el punto naranja indica cuántos indicadores tenían inconsistencia en la revisión "
+                       "inicial y el azul cuántos quedan en la corregida; la línea gris es el avance. Si solo se ve el punto "
+                       "naranja, falta registrar la corregida; si solo se ve el azul, el número no cambió. Agrupado por la "
+                       "situación del CE (primero los que siguen con inconsistencias después de la corrección) y, dentro de "
+                       "cada situación, de más a menos pendientes." + (f" No se muestran {n_sin} CE sin inconsistencias." if n_sin else ""))
 
-    # Tabla: qué indicadores fallan en cada CE --------------------------------------------------------
-    st.markdown("<div class='interes-titulo'>Indicadores con inconsistencia por CE</div>", unsafe_allow_html=True)
-    explicacion("reg_incons")
-    tabla_xlsx(incons, "Inconsistencias por CE", "reg_incons")
-    st.caption("Indica qué solicitarle a cada CE: los indicadores de la columna «corregida» siguen pendientes. "
-               "«Falta corregida» = aún no se registra la autoevaluación corregida. Las filas van agrupadas por la "
-               "«Situación del CE»: primero los que siguen con inconsistencias después de la corrección.")
+        # Tabla: qué indicadores fallan en cada CE --------------------------------------------------------
+        st.markdown("<div class='interes-titulo'>Indicadores con inconsistencia por CE</div>", unsafe_allow_html=True)
+        explicacion("reg_incons")
+        tabla_xlsx(incons, "Inconsistencias por CE", "reg_incons")
+        st.caption("Indica qué solicitarle a cada CE: los indicadores de la columna «corregida» siguen pendientes. "
+                   "«Falta corregida» = aún no se registra la autoevaluación corregida. Las filas van agrupadas por la "
+                   "«Situación del CE»: primero los que siguen con inconsistencias después de la corrección.")
 
-    # Barras por indicador: inicial vs corregida ------------------------------------------------------
-    st.markdown("<div class='interes-titulo'>Indicadores con inconsistencia: inicial vs corregida</div>",
-                unsafe_allow_html=True)
-    explicacion("reg_por_indicador")
-    st.altair_chart(grafico_por_indicador(alt, por_ind, orden), use_container_width=True)
-    st.caption("Número de CE con el indicador inconsistente en cada revisión: muestra qué indicadores les cuestan más a "
-               "los CE. Mientras pocos CE tengan la corregida registrada, la barra azul será baja aunque no haya mejora; "
-               "el % sobre los CE con esa revisión aparece al pasar el cursor.")
+        # Barras por indicador: inicial vs corregida ------------------------------------------------------
+        st.markdown("<div class='interes-titulo'>Indicadores con inconsistencia: inicial vs corregida</div>",
+                    unsafe_allow_html=True)
+        explicacion("reg_por_indicador")
+        st.altair_chart(grafico_por_indicador(alt, por_ind, orden), use_container_width=True)
+        st.caption("Número de CE con el indicador inconsistente en cada revisión: muestra qué indicadores les cuestan más a "
+                   "los CE. Mientras pocos CE tengan la corregida registrada, la barra azul será baja aunque no haya mejora; "
+                   "el % sobre los CE con esa revisión aparece al pasar el cursor.")
 
-    # Mapa de calor CE × indicador -------------------------------------------------------------------
-    st.markdown("<div class='interes-titulo'>Mapa por CE e indicador</div>", unsafe_allow_html=True)
-    explicacion("reg_mapa")
-    mostrar_mapas_por_situacion(alt, preparar_mapa(ad), orden, "mapa_reg", NOTAS_MAPA_REGISTRO,
-                                lambda parte: detalle_antes_despues(parte, con_hoja=False), "mapa_registro")
-    with st.expander("Matriz en tabla (símbolos)"):
-        st.caption("✅ correcto en ambas · ❌→✅ resuelta · ❌→❌ persiste · ✅→❌ nueva inconsistencia · "
-                   "«falta corregida» = aún no se registró la autoevaluación corregida. Las filas van agrupadas por la "
-                   "«Situación del CE».")
-        explicacion("reg_matriz")
-        tabla_xlsx(matriz, "Matriz CE x indicador", "reg_matriz")
-    with st.expander("Resumen por CE"):
-        explicacion("reg_por_ce")
-        tabla_xlsx(por_ce, "Resumen por CE", "reg_por_ce")
-    with st.expander("Resumen por indicador"):
-        explicacion("reg_por_ind")
-        tabla_xlsx(por_ind, "Resumen por indicador", "reg_por_ind")
-    with st.expander("Detalle de cada indicador (antes y después)"):
-        st.caption("Una fila por CE e indicador con el último registro inicial y corregido: estados, resultado, cuántos "
-                   "datos inconsistentes hubo, fecha, correo de quien registró cada revisión y el detalle.")
-        explicacion("reg_detalle")
-        tabla_xlsx(detalle_antes_despues(ad, con_hoja=False), "Detalle antes y despues", "reg_detalle")
+        # Mapa de calor CE × indicador -------------------------------------------------------------------
+        st.markdown("<div class='interes-titulo'>Mapa por CE e indicador</div>", unsafe_allow_html=True)
+        explicacion("reg_mapa")
+        mostrar_mapas_por_situacion(alt, preparar_mapa(ad), orden, "mapa_reg", NOTAS_MAPA_REGISTRO,
+                                    lambda parte: detalle_antes_despues(parte, con_hoja=False), "mapa_registro")
+        with st.expander("Matriz en tabla (símbolos)"):
+            st.caption("✅ correcto en ambas · ❌→✅ resuelta · ❌→❌ persiste · ✅→❌ nueva inconsistencia · "
+                       "«falta corregida» = aún no se registró la autoevaluación corregida. Las filas van agrupadas por la "
+                       "«Situación del CE».")
+            explicacion("reg_matriz")
+            tabla_xlsx(matriz, "Matriz CE x indicador", "reg_matriz")
+        with st.expander("Resumen por CE"):
+            explicacion("reg_por_ce")
+            tabla_xlsx(por_ce, "Resumen por CE", "reg_por_ce")
+        with st.expander("Resumen por indicador"):
+            explicacion("reg_por_ind")
+            tabla_xlsx(por_ind, "Resumen por indicador", "reg_por_ind")
+        with st.expander("Detalle de cada indicador (antes y después)"):
+            st.caption("Una fila por CE e indicador con el último registro inicial y corregido: estados, resultado, cuántos "
+                       "datos inconsistentes hubo, fecha, correo de quien registró cada revisión y el detalle.")
+            explicacion("reg_detalle")
+            tabla_xlsx(detalle_antes_despues(ad, con_hoja=False), "Detalle antes y despues", "reg_detalle")
 
     # Mapa de C Matriz y F Análisis (textos y prioridades) -------------------------------------------
     st.markdown("<div class='interes-titulo'>Mapa por CE y subcategoría: textos y prioridades de la C Matriz y F "
                 "Análisis</div>", unsafe_allow_html=True)
     explicacion("reg_mapa_textos")
     st.caption("Los resultados van en dos partes separadas, cada una con su propia situación del CE, sus mapas y su "
-               "descarga en Excel: Parte 1 · C Matriz y Parte 2 · F Análisis (F.1 y F.2).")
+               "descarga en Excel: Parte 2 · C Matriz y Parte 3 · F Análisis (F.1 y F.2). Seleccione cada parte para "
+               "desplegarla.")
     n_sin_perfil = 0
     for parte_t in PARTES_TEXTOS.values():
-        st.markdown(f"<div class='paso' style='border-left-color:{parte_t['color']}'><b style='color:{parte_t['color']}'>"
-                    f"{esc(parte_t['titulo'])}</b></div>", unsafe_allow_html=True)
-        try:
-            ad_t, n_sin_oblig, n_sin_perfil = antes_despues_textos(set(ult["codigo_ce"]), parte_t["secciones"])
-        except Exception as e:
-            st.caption(f"No se pudieron leer los perfiles de llenado guardados (pestaña «completitud»): {e}")
-            continue
-        if ad_t.empty:
-            st.caption("Aún no hay perfiles de llenado guardados con campos obligatorios en esta hoja.")
-        else:
-            orden_t = sorted(ad_t["indicador"].unique(), key=orden_indicador)
-            mostrar_mapas_por_situacion(
-                alt, preparar_mapa(ad_t), orden_t, parte_t["clave"], parte_t["notas"], detalle_textos, parte_t["excel"],
-                tooltip_extra=(alt.Tooltip("detalle_ini:N", title="Faltan (inicial)"),
-                               alt.Tooltip("detalle_cor:N", title="Faltan (corregida)")))
-        if n_sin_oblig:
-            st.caption(f"{n_sin_oblig} CE no aparecen en esta parte porque no tienen campos obligatorios en ella "
-                       f"({parte_t['sin_oblig']}).")
+        with st.container(key=f"parte_reg_{parte_t['clave']}"), st.expander(f"**{parte_t['titulo']}**"):
+            try:
+                ad_t, n_sin_oblig, n_sin_perfil = antes_despues_textos(set(ult["codigo_ce"]), parte_t["secciones"])
+            except Exception as e:
+                st.caption(f"No se pudieron leer los perfiles de llenado guardados (pestaña «completitud»): {e}")
+                continue
+            if ad_t.empty:
+                st.caption("Aún no hay perfiles de llenado guardados con campos obligatorios en esta hoja.")
+            else:
+                orden_t = sorted(ad_t["indicador"].unique(), key=orden_indicador)
+                mostrar_mapas_por_situacion(
+                    alt, preparar_mapa(ad_t), orden_t, parte_t["clave"], parte_t["notas"], detalle_textos, parte_t["excel"],
+                    tooltip_extra=(alt.Tooltip("detalle_ini:N", title="Faltan (inicial)"),
+                                   alt.Tooltip("detalle_cor:N", title="Faltan (corregida)")))
+            if n_sin_oblig:
+                st.caption(f"{n_sin_oblig} CE no aparecen en esta parte porque no tienen campos obligatorios en ella "
+                           f"({parte_t['sin_oblig']}).")
     if n_sin_perfil:
         st.caption(f"{n_sin_perfil} CE registrados no tienen guardado el perfil de llenado de la versión que se "
                    "registró, por eso no aparecen en ninguna de las dos partes.")
