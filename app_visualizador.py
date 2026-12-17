@@ -2257,7 +2257,16 @@ CABECERA_RESUMEN = ["Dato de interés", "Celda", "Indicadores", "Consolidado",
                     "Autoevaluación (escrito por el equipo directivo)",
                     "Dato que debe escribirse (según Indicadores y Consolidado)", "Resultado"]
 LEYENDA_RESUMEN = ("Rojo = dato erróneo en la autoevaluación (o en el consolidado); verde = coincide. "
-                   "«Dato que debe escribirse» es el valor registrado en Indicadores y Consolidado.")
+                   "«Dato que debe escribirse» es el valor registrado en Indicadores y Consolidado. Si Indicadores y "
+                   "Consolidado no coinciden, se toma siempre el dato del Consolidado (el Excel de Indicadores del CE "
+                   "pudo haber sido modificado).")
+
+def texto_dato_consolidado(rc, vc, conf):
+    """Dato del Consolidado que debe escribirse cuando Indicadores y Consolidado no coinciden (rc = referencia del
+    Consolidado en la comparación con la autoevaluación; vc = texto del Consolidado en la verificación)."""
+    if rc and rc[0] == "valor":
+        return "dejar en blanco (sin dato)" if sin_valor(rc[1]) else texto_auto(rc[1], conf, True)
+    return vc
 
 def verificacion_resumen(verif, nombre_hoja, comparacion=None):
     """{"etiqueta", "hay_error", "filas": [[(texto, clase)] por columna de CABECERA_RESUMEN], "tabla" (HTML),
@@ -2272,7 +2281,7 @@ def verificacion_resumen(verif, nombre_hoja, comparacion=None):
     if datos_auto and datos_auto["hoja"] == nombre_hoja:
         por_celda = {fa[2]: fa for fa in datos_auto["filas"] if fa[2]}
     conf = datos_auto["conf"] if datos_auto else {}
-    filas_t, corregir, revisar = [], [], []
+    filas_t, corregir, revisar, n_dif_con = [], [], [], 0
     for _, t, c, va, vc, e in filas:
         fa = por_celda.get(c)
         texto_a, clase_a, debe, clase_debe, correcto = "—", "v-nd", "—", "", "—"
@@ -2297,10 +2306,21 @@ def verificacion_resumen(verif, nombre_hoja, comparacion=None):
         elif e == "falta_con":                           # falta en el consolidado, pero Indicadores = autoevaluación
             resultado = "✅ Correcto: coincide con Indicadores (el dato falta en el Consolidado; no es inconsistencia)"
         elif e == "dif":                                 # Indicadores y Consolidado no coinciden entre sí
-            resultado = "⚠️ Indicadores y Consolidado no coinciden: confirme cuál es el dato correcto"
-            debe, clase_debe = f"Revisar: Indicadores {va} · Consolidado {vc}", "v-dif"
-            revisar.append(f"«{fa[0] if fa else t}»: Indicadores {va} · Consolidado {vc} · "
-                           f"autoevaluación {texto_a}.")
+            # Se toma SIEMPRE el dato del Consolidado: el equipo directivo pudo haber modificado su Excel de Indicadores.
+            dato_con = texto_dato_consolidado(fa[5] if fa else None, vc, conf)
+            debe, clase_debe = f"{dato_con} (dato del Consolidado)", "v-correcto"
+            if fa and ESTADOS_AUTO[fa[6]][1] == "ok":
+                resultado = ("⚠️ Indicadores no coincide con el Consolidado; la autoevaluación ya tiene el dato del "
+                             "Consolidado, que es el que se toma")
+                clase_a = "v-ok"
+            else:
+                resultado = "❌ Indicadores y Consolidado no coinciden: coloque el dato del Consolidado"
+                if fa:
+                    clase_a = "v-dif"
+                    corregir.append((fa[0], texto_a, f"{dato_con} (dato del Consolidado; Indicadores dice {va})"))
+            n_dif_con += 1
+            if not (fa and resultado[0] == "❌"):         # ya está en «corregir»: no se repite en la indicación
+                revisar.append(f"«{fa[0] if fa else t}»: Indicadores {va} · Consolidado {vc}")
         elif auto_mal:
             fuente = ("Indicadores y Consolidado" if e == "ok" else "Indicadores (el Consolidado no tiene el dato)"
                       if e == "vacio_con" else "Indicadores (el CE no está en el consolidado)")
@@ -2313,7 +2333,8 @@ def verificacion_resumen(verif, nombre_hoja, comparacion=None):
             resultado = "✅ Correcto: coincide con Indicadores y Consolidado"
         else:
             resultado = "✅ Indicadores y Consolidado coinciden (sin dato en la autoevaluación)"
-        clase_c = {"ok": "v-ok", "dif": "v-dif", "vacio_con": "v-dif"}.get(e, "v-nd")
+        # «dif»: el Consolidado es el dato que se toma (verde); el de Indicadores pudo haber sido modificado
+        clase_c = {"ok": "v-ok", "dif": "v-ok", "vacio_con": "v-dif"}.get(e, "v-nd")
         clase_r = "v-dif" if resultado[0] in "❌⚠" else ""
         filas_t.append([(t, ""), (c, ""), (va, "ref"), (vc, clase_c), (texto_a, clase_a), (debe, clase_debe),
                         (resultado, clase_r)])
@@ -2321,14 +2342,17 @@ def verificacion_resumen(verif, nombre_hoja, comparacion=None):
     if n:
         etiqueta = (f"❌ Verificación con el consolidado: el equipo directivo escribió {n} dato"
                     f"{'s erróneos' if n > 1 else ' erróneo'} en la autoevaluación, distinto"
-                    f"{'s' if n > 1 else ''} del dato correcto registrado en Indicadores y Consolidado")
+                    f"{'s' if n > 1 else ''} del dato correcto "
+                    + ("registrado en Indicadores y Consolidado" if not n_dif_con else
+                       "(si Indicadores y Consolidado no coinciden, el correcto es el del Consolidado)"))
     elif all(f[5] == "director" for f in filas):
         etiqueta = TEXTO_DATO_DIRECTOR
     else:
         ok_c = sum(1 for f in filas if f[5] == "ok")
         etiqueta = f"Verificación con el consolidado: {ok_c} de {len(filas)} datos coinciden con el consolidado"
-    if revisar:
-        etiqueta += f" · ⚠️ {len(revisar)} dato{'s' if len(revisar) > 1 else ''} con Indicadores y Consolidado distintos"
+    if n_dif_con:
+        etiqueta += (f" · ⚠️ {n_dif_con} dato{'s' if n_dif_con > 1 else ''} con Indicadores distinto del "
+                     "Consolidado (se toma el del Consolidado)")
     if comparacion is None:
         etiqueta += " · autoevaluación no cargada"
     cuerpo = "".join(
@@ -2338,22 +2362,26 @@ def verificacion_resumen(verif, nombre_hoja, comparacion=None):
              + "".join(f"<th>{esc(h)}</th>" for h in CABECERA_RESUMEN)
              + f"</tr></thead><tbody>{cuerpo}</tbody></table></div>")
     return {"etiqueta": etiqueta, "hay_error": bool(corregir or revisar), "filas": filas_t, "tabla": tabla,
-            "indicacion": {"bloque": cod, "corregir": corregir, "revisar": revisar}}
+            "indicacion": {"bloque": cod, "corregir": corregir, "revisar": revisar, "dif_consolidado": n_dif_con}}
 
 def textos_indicacion(ind):
     """(título, [líneas]) de la indicación para el usuario, o None si no hay nada que corregir."""
     if not ind["corregir"] and not ind["revisar"]:
         return None
     lineas = [f"«{dato}»: escribió {escrito} → debe escribir {correcto}." for dato, escrito, correcto in ind["corregir"]]
-    lineas += [f"Antes de sugerir un cambio, confirme el dato correcto de {r}" for r in ind["revisar"]]
+    lineas += [f"Indicadores y Consolidado no coinciden en {r}: se toma siempre el dato del Consolidado (el Excel de "
+               "Indicadores pudo haber sido modificado)." for r in ind["revisar"]]
     if ind["corregir"] and MAPA_AUTOEVALUACION.get(ind["bloque"], {}).get("dato_director"):
         titulo = (f"👉 Indicación: sugiera al equipo directivo que complete su autoevaluación (hoja «Datos de "
                   f"métricas», bloque {ind['bloque']}) con el dato que proporcione el Director:")
     elif ind["corregir"]:
         titulo = (f"👉 Indicación: sugiera al equipo directivo que corrija su autoevaluación (hoja «Datos de "
-                  f"métricas», bloque {ind['bloque']}) y escriba el dato correcto según Indicadores y Consolidado:")
+                  f"métricas», bloque {ind['bloque']}) y escriba el dato correcto según "
+                  + ("Indicadores y Consolidado:" if not ind.get("dif_consolidado") else
+                     "el Consolidado (si Indicadores no coincide, se toma siempre el dato del Consolidado):"))
     else:
-        titulo = "👉 Indicación: Indicadores y Consolidado no coinciden; confirme el dato correcto antes de sugerir cambios:"
+        titulo = ("👉 Indicación: Indicadores no coincide con el Consolidado; la autoevaluación ya tiene el dato del "
+                  "Consolidado, que es el que se toma:")
     return titulo, lineas
 
 def mostrar_verificacion_resumen(cuadro):
@@ -2459,7 +2487,7 @@ def concordancia_por_hoja(libro, verif, comparacion):
     for nombre_h, t, celda, va, vc, e in (verif or {}).get("filas", []):
         lista = resultado.setdefault(nombre_h, [])
         if e == "dif":
-            lista.append(f"{t} (celda {celda}): Indicadores {va} · Consolidado {vc}")
+            lista.append(f"{t} (celda {celda}): Indicadores {va} · Consolidado {vc} → se toma el dato del Consolidado")
         elif e == "no_encontrado":
             lista.append(f"{t} (celda {celda}): {vc} en el consolidado")
         elif e == "vacio_con":
@@ -2499,9 +2527,20 @@ def correccion_autoevaluacion(cod, etq, va, conf, nombre_a, ra, ea, rc, ec):
         if nombre_a == "Horarios":
             fuente = fuente.replace("Horarios", "la comparación de horarios")
         debe = f"debe colocarse {refs[0][1]}, según {fuente}"
+    elif refs and nombre_a == "Indicadores" and any(n == "Consolidado" for n, _ in refs):
+        # Indicadores y Consolidado no coinciden: se toma SIEMPRE el del Consolidado (el Excel de Indicadores del CE
+        # pudo haber sido modificado por el equipo directivo)
+        dato_con = next(v for n, v in refs if n == "Consolidado")
+        dato_ind = next((v for n, v in refs if n == "Indicadores"), "—")
+        if ESTADOS_AUTO[ec][1] == "ok":
+            return (f"Autoevaluación (hoja «Datos de métricas», {cod}) «{etq}»: {escrito}, igual al Consolidado; "
+                    f"Indicadores dice {dato_ind}. Se mantiene el dato del Consolidado (el Excel de Indicadores pudo "
+                    f"haber sido modificado).")
+        debe = (f"debe colocarse {dato_con}, según el Consolidado (Indicadores dice {dato_ind}; se toma siempre el "
+                f"dato del Consolidado porque el Excel de Indicadores pudo haber sido modificado)")
     elif refs:                                              # no coinciden entre sí: se muestran ambos
         debe = "debe colocarse " + " o ".join(f"{v} según {n}" for n, v in refs) + \
-               " (Indicadores y Consolidado no coinciden: revise cuál es el correcto)"
+               " (no coinciden: revise cuál es el correcto)"
     else:
         debe = "revise el dato"
     return (f"Corregir en la autoevaluación (hoja «Datos de métricas», {cod}) «{etq}»: "
@@ -2812,6 +2851,31 @@ AVISOS_RESUMEN = {
              "detectar": detectar_c56},
 }
 
+def boton_consolidado():
+    """Botón «Abrir el archivo consolidado» (url_consolidado de Secrets) o "" si no está configurado."""
+    url = url_de_secrets("url_consolidado")
+    return (f"<a href='{esc(url)}' target='_blank' rel='noopener noreferrer' style='display:inline-block;margin-top:6px;"
+            "background:#138D75;color:#fff;text-decoration:none;font-weight:700;padding:4px 10px;border-radius:6px'>"
+            "Abrir el archivo consolidado ↗</a>" if url else "")
+
+def avatar_indicadores_vs_consolidado(verif, nombre_hoja, comparacion):
+    """Avatar en la hoja del Resumen de concordancia cuando algún dato de Indicadores no coincide con el Consolidado
+    (estado «dif»): recomienda colocar siempre el dato del Consolidado y consultar el archivo consolidado."""
+    difs = [f for f in filas_hoja(verif, nombre_hoja, comparacion) if f[5] == "dif"]
+    if not difs:
+        return
+    datos_auto = (comparacion or {}).get(codigo_de_hoja(nombre_hoja))
+    etiquetas = {fa[2]: fa[0] for fa in datos_auto["filas"] if fa[2]} if datos_auto and \
+        datos_auto["hoja"] == nombre_hoja else {}
+    casos = "".join(f"<br>• «{esc(etiquetas.get(c, t))}» (celda {esc(c)}): Indicadores {esc(va)} · Consolidado "
+                    f"<b>{esc(vc)}</b>" for _, t, c, va, vc, _ in difs)
+    img = "data:image/svg+xml;base64," + base64.b64encode(AVATAR_AVISO_SVG.encode("utf-8")).decode("ascii")
+    st.markdown(f"<div class='avatar-aviso'><div class='cont'><img src='{img}' alt='Asistente'><div class='globo'>"
+                "<b>Indicadores y Consolidado no coinciden 🔎</b><br>El cuerpo directivo pudo haber modificado el Excel "
+                "de Indicadores. Coloque siempre el dato del <b>Consolidado</b> y, si tiene dudas, consulte el archivo "
+                f"consolidado.<span class=caso>👉 En este CE:{casos}</span>{boton_consolidado()}</div></div></div>",
+                unsafe_allow_html=True)
+
 def avatar_aviso_hoja(libro, nombre_hoja, comparacion):
     """Avatar con el recordatorio de AVISOS_RESUMEN para la categoría de la hoja (si tiene uno)."""
     aviso = AVISOS_RESUMEN.get(codigo_de_hoja(nombre_hoja))
@@ -2831,10 +2895,7 @@ def avatar_aviso_hoja(libro, nombre_hoja, comparacion):
 # está en el código (repositorio público): va en Secrets, ANTES de [auth]:  url_consolidado = "https://docs.google.com/…"
 # Si falta, el avatar se muestra sin el botón.
 def avatar_resumen():
-    url = url_de_secrets("url_consolidado")
-    boton = (f"<a href='{esc(url)}' target='_blank' rel='noopener noreferrer' style='display:inline-block;margin-top:6px;"
-             "background:#138D75;color:#fff;text-decoration:none;font-weight:700;padding:4px 10px;border-radius:6px'>"
-             "Abrir el archivo consolidado ↗</a>" if url else "")
+    boton = boton_consolidado()
     img = "data:image/svg+xml;base64," + base64.b64encode(AVATAR_AVISO_SVG.encode("utf-8")).decode("ascii")
     st.markdown(f"<div class='avatar-aviso avatar-resumen'><div class='cont'><img src='{img}' alt='Asistente'>"
                 "<div class='globo'><b>Atención, líder de calidad 🔎</b><br>Si evidencia datos inconsistentes en el Excel "
@@ -2862,6 +2923,7 @@ def ventana_resumen(libro, estado, verif=None, comparacion=None, consolidado=Non
         for n in incorrectas:
             with st.expander(f"❌ {n} — {len(estado[n])} dato{'s' if len(estado[n]) != 1 else ''}"):
                 avatar_aviso_hoja(libro, n, comparacion)       # recordatorio de la categoría (AVISOS_RESUMEN)
+                avatar_indicadores_vs_consolidado(verif, n, comparacion)   # Indicadores ≠ Consolidado → el del Consolidado
                 st.markdown("\n".join(f"- {esc(p)}" for p in estado[n]))
                 cuadro = verificacion_resumen(verif, n, comparacion)   # qué dato está mal y cuál es el correcto
                 if cuadro:
